@@ -214,8 +214,8 @@ async def backfill_credential_counters():
         ]).to_list(None),
     )
 
-    username_counts = {r["_id"][:200]: r["count"] for r in username_agg if r["_id"]}
-    password_counts = {r["_id"][:200]: r["count"] for r in password_agg if r["_id"]}
+    username_counts = {r["_id"][:200].replace(".", "|"): r["count"] for r in username_agg if r["_id"]}
+    password_counts = {r["_id"][:200].replace(".", "|"): r["count"] for r in password_agg if r["_id"]}
 
     await asyncio.gather(
         stats_col.update_one({"_id": "username_counts"}, {"$set": {"counts": username_counts}}, upsert=True),

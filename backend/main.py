@@ -256,11 +256,11 @@ async def credentials_stats():
         db.stats.find_one({"_id": "password_counts"}),
     )
     top_usernames = sorted(
-        [{"username": k, "count": v} for k, v in (username_doc or {}).get("counts", {}).items()],
+        [{"username": k.replace("|", "."), "count": v} for k, v in (username_doc or {}).get("counts", {}).items() if isinstance(v, int)],
         key=lambda x: -x["count"],
     )[:10]
     top_passwords = sorted(
-        [{"password": k, "count": v} for k, v in (password_doc or {}).get("counts", {}).items()],
+        [{"password": k.replace("|", "."), "count": v} for k, v in (password_doc or {}).get("counts", {}).items() if isinstance(v, int)],
         key=lambda x: -x["count"],
     )[:10]
     result = {"top_usernames": top_usernames, "top_passwords": top_passwords}

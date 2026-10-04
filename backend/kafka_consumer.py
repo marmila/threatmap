@@ -431,12 +431,12 @@ def _buffer_counters(event: dict):
 
     username = event.get("username")
     if username:
-        k = username[:200]
+        k = username[:200].replace(".", "|")
         buf["username_counts"][k] = buf["username_counts"].get(k, 0) + 1
 
     password = event.get("password")
     if password and not _SHA1_RE.match(password):
-        k = password[:200]
+        k = password[:200].replace(".", "|")
         buf["password_counts"][k] = buf["password_counts"].get(k, 0) + 1
 
 
