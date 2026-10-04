@@ -210,18 +210,17 @@ def _enqueue(loop: asyncio.AbstractEventLoop, queue: asyncio.Queue, raw: dict):
 
 
 def _consume_loop(queue: asyncio.Queue, loop: asyncio.AbstractEventLoop):
-    from kafka import KafkaConsumer
+    from kafka import KafkaConsumer, TopicPartition
 
+    # No group_id — manual partition assignment bypasses the group coordinator.
+    # cluster-dual-role-2 has a persistent GroupCoordinatorNotAvailableError that
+    # keeps the consumer in a permanent rebalance loop with no partition assignment.
+    # Since there is only one consumer instance, group coordination adds no value.
     consumer_kwargs = dict(
         bootstrap_servers=KAFKA_BOOTSTRAP,
         value_deserializer=lambda m: json.loads(m.decode("utf-8")),
-        auto_offset_reset="latest",
-        group_id="threatmap-backend",
+        enable_auto_commit=False,
         security_protocol=KAFKA_SECURITY_PROTOCOL,
-        max_poll_interval_ms=600000,
-        max_poll_records=10,
-        session_timeout_ms=30000,
-        heartbeat_interval_ms=10000,
     )
     if KAFKA_SASL_MECHANISM:
         consumer_kwargs["sasl_mechanism"] = KAFKA_SASL_MECHANISM
@@ -229,13 +228,34 @@ def _consume_loop(queue: asyncio.Queue, loop: asyncio.AbstractEventLoop):
         consumer_kwargs["sasl_plain_password"] = KAFKA_PASSWORD
 
     while True:
+        consumer = None
         try:
-            consumer = KafkaConsumer(KAFKA_TOPIC, **consumer_kwargs)
-            logger.info(f"Kafka consumer connected to {KAFKA_BOOTSTRAP}, topic={KAFKA_TOPIC}")
+            consumer = KafkaConsumer(**consumer_kwargs)
+
+            # Retry until topic metadata arrives (broker may be initializing).
+            partitions = None
+            for _ in range(30):
+                partitions = consumer.partitions_for_topic(KAFKA_TOPIC)
+                if partitions:
+                    break
+                time.sleep(1)
+            if not partitions:
+                raise RuntimeError(f"No partitions found for topic {KAFKA_TOPIC}")
+
+            tps = [TopicPartition(KAFKA_TOPIC, p) for p in sorted(partitions)]
+            consumer.assign(tps)
+            consumer.seek_to_end(*tps)
+            logger.info(f"Kafka consumer started: topic={KAFKA_TOPIC} partitions={sorted(partitions)}")
+
             for msg in consumer:
                 _enqueue(loop, queue, msg.value)
         except Exception as e:
             logger.error(f"Kafka consumer failed: {e}, retrying in 10s")
+            if consumer:
+                try:
+                    consumer.close()
+                except Exception:
+                    pass
             time.sleep(10)
 
 
