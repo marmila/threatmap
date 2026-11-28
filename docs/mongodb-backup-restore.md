@@ -44,7 +44,7 @@ kubectl scale deployment threatmap-backend -n $NS --replicas=1
 ls -lh $BACKUP
 ```
 
-> Expected size: ~58MB compressed for ~460k events + ip_cache.
+> Expected size: roughly 58MB compressed per ~460k events (sizes from before the v1 schema; events are smaller since enrichment moved to the `attackers` collection). The dump also contains `attackers`, `rollups` and `meta`.
 
 
 ---
@@ -97,3 +97,12 @@ kubectl logs -n $NS deployment/threatmap-backend --tail=30
 ```
 
 Look for `MongoDB indexes ensured` and `Stats counters already initialized` — confirms data and materialized counters are intact.
+
+## Before pruning legacy data (schema v1)
+
+The v1 backend migrates existing data automatically on first start. That step only adds data
+(`attackers`, `rollups`, new event fields), so rolling back to the previous image stays safe.
+
+The follow-up `python migrations.py --prune-legacy` is **irreversible**: it strips old enrichment
+fields from `events`, deletes junk events and drops the old `stats` and `ip_cache` collections.
+Take a backup with the procedure above before running it.

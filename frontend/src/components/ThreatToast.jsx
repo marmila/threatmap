@@ -1,67 +1,33 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { C, MONO, eventLabel } from '../lib/theme.js'
+import { Flag } from './ui.jsx'
 
-const FLAG_URL = (code) =>
-  code && code.length === 2
-    ? `https://flagcdn.com/16x12/${code.toLowerCase()}.png`
-    : null
+const TOAST_SCORE = 80
 
-const TYPE_LABEL = (t) =>
-  (t || '').replace(/^(cowrie|opencanary)\./, '')
-
-function Toast({ id, event, onDismiss }) {
-  const isKnown = event.known_threat
-  const accent = isKnown ? '#ef4444' : '#fb923c'
-  const flagUrl = FLAG_URL(event.src_country_code)
-
+function Toast({ id, event, onDismiss, onSelect }) {
+  const accent = event.known_threat ? C.red : '#fb923c'
   useEffect(() => {
     const t = setTimeout(() => onDismiss(id), 6000)
     return () => clearTimeout(t)
   }, [id, onDismiss])
 
   return (
-    <div
-      onClick={() => onDismiss(id)}
-      style={{
-        background: 'rgba(15,17,23,0.95)',
-        backdropFilter: 'blur(10px)',
-        border: `1px solid ${accent}`,
-        borderLeft: `3px solid ${accent}`,
-        borderRadius: '5px',
-        padding: '10px 12px',
-        cursor: 'pointer',
-        fontFamily: "'Courier New', monospace",
-        minWidth: '240px',
-        maxWidth: '300px',
-        animation: 'toastIn 0.2s ease-out',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '5px' }}>
-        <span style={{
-          background: accent, color: '#0f1117',
-          fontSize: '8px', fontWeight: 'bold', letterSpacing: '1.5px',
-          padding: '2px 6px', borderRadius: '3px',
-        }}>
-          {isKnown ? 'KNOWN THREAT' : 'HIGH ABUSE'}
+    <div onClick={() => { onSelect(event); onDismiss(id) }} style={{
+      background: 'rgba(15,17,23,0.95)', backdropFilter: 'blur(10px)', border: `1px solid ${accent}`,
+      borderLeft: `3px solid ${accent}`, borderRadius: 5, padding: '10px 12px', cursor: 'pointer',
+      fontFamily: MONO, width: 260, animation: 'toastIn 0.2s ease-out',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+        <span style={{ background: accent, color: '#0f1117', fontSize: 8, fontWeight: 'bold', letterSpacing: 1.5, padding: '2px 6px', borderRadius: 3 }}>
+          {event.known_threat ? 'KNOWN THREAT' : 'HIGH ABUSE SCORE'}
         </span>
-        {flagUrl && (
-          <img src={flagUrl} alt={event.src_country_code} style={{ verticalAlign: 'middle' }} />
-        )}
-        <span style={{ color: '#94a3b8', fontSize: '10px' }}>
-          {event.src_country || 'Unknown'}
-        </span>
+        <Flag code={event.src_country_code} />
+        <span style={{ color: C.muted, fontSize: 10 }}>{event.src_country || 'Unknown'}</span>
       </div>
-      <div style={{ color: '#f1f5f9', fontSize: '11px', letterSpacing: '0.5px', marginBottom: '3px' }}>
-        {event.src_ip}
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ color: '#64748b', fontSize: '10px' }}>
-          {TYPE_LABEL(event.event_type)}
-        </span>
-        {event.abuse_score != null && (
-          <span style={{ color: accent, fontSize: '10px', fontWeight: 'bold' }}>
-            abuse {event.abuse_score}
-          </span>
-        )}
+      <div style={{ color: C.text, fontSize: 11, marginBottom: 3 }}>{event.src_ip}</div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10 }}>
+        <span style={{ color: C.dim }}>{eventLabel(event.event_type)}</span>
+        {event.abuse_score != null && <span style={{ color: accent, fontWeight: 'bold' }}>abuse {event.abuse_score}</span>}
       </div>
     </div>
   )
@@ -69,39 +35,35 @@ function Toast({ id, event, onDismiss }) {
 
 export function useThreatToasts() {
   const [toasts, setToasts] = useState([])
-  const counterRef = useRef(0)
+  const counter = useRef(0)
+  const lastByIp = useRef(new Map())
 
-  const dismiss = useCallback((id) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id))
-  }, [])
+  const dismiss = useCallback((id) => setToasts((prev) => prev.filter((t) => t.id !== id)), [])
 
   const push = useCallback((event) => {
-    if (!event.known_threat && (event.abuse_score == null || event.abuse_score < 80)) return
-    const id = `toast-${++counterRef.current}`
+    if (!event.known_threat && !(event.abuse_score >= TOAST_SCORE)) return
+    // One toast per IP per minute, otherwise a single brute-forcer floods the screen.
+    const now = Date.now()
+    if (now - (lastByIp.current.get(event.src_ip) || 0) < 60000) return
+    lastByIp.current.set(event.src_ip, now)
+    if (lastByIp.current.size > 500) lastByIp.current.clear()
+    const id = `toast-${++counter.current}`
     setToasts((prev) => [...prev, { id, event }].slice(-4))
   }, [])
 
   return { toasts, push, dismiss }
 }
 
-export function ToastContainer({ toasts, onDismiss }) {
+export function ToastContainer({ toasts, onDismiss, onSelect, isMobile }) {
   if (!toasts.length) return null
   return (
     <>
-      <style>{`
-        @keyframes toastIn {
-          from { opacity: 0; transform: translateX(20px); }
-          to   { opacity: 1; transform: translateX(0); }
-        }
-      `}</style>
+      <style>{'@keyframes toastIn { from { opacity: 0; transform: translateX(20px) } to { opacity: 1; transform: none } }'}</style>
       <div style={{
-        position: 'fixed', bottom: '24px', right: '330px',
-        display: 'flex', flexDirection: 'column-reverse', gap: '8px',
-        zIndex: 20,
+        position: 'fixed', zIndex: 20, display: 'flex', flexDirection: 'column-reverse', gap: 8,
+        ...(isMobile ? { top: 16, left: 16, right: 16 } : { bottom: 24, right: 340 }),
       }}>
-        {toasts.map((t) => (
-          <Toast key={t.id} id={t.id} event={t.event} onDismiss={onDismiss} />
-        ))}
+        {toasts.map((t) => <Toast key={t.id} {...t} onDismiss={onDismiss} onSelect={onSelect} />)}
       </div>
     </>
   )
