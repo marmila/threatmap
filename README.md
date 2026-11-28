@@ -1,24 +1,97 @@
 # ThreatMap
 
-Real-time global attack visualization - SSH/Telnet/HTTP/FTP/MySQL/Redis honeypots on Oracle Cloud feed live attack events, enriched with geolocation and threat intelligence, and rendered as animated arcs on a 3D globe.
+> **Why this exists:** I built ThreatMap to practise a full stack end to end: honeypots,
+> log shipping over WireGuard, Kafka on Kubernetes (Strimzi), Vault-managed secrets, a Python
+> async backend, MongoDB and a React/WebGL frontend. It's a learning project, not a security
+> product. Two honeypots see the same commodity internet noise that GreyNoise, DShield and
+> AbuseIPDB already aggregate from thousands of sensors. The one directly useful output is the
+> [blocklist](#blocklist): every IP that touched a honeypot is hostile by definition.
+
+Cowrie (SSH/Telnet) and OpenCanary (HTTP/FTP/MySQL/MSSQL/RDP/Redis) honeypots on two Oracle Cloud
+VMs capture real attacks. Events flow over WireGuard → Fluentd → Kafka into a Python backend that
+enriches them (MaxMind GeoLite2, AlienVault OTX, Abuse.ch Feodo, AbuseIPDB, Shodan), stores them in
+MongoDB and streams them over WebSocket to a 3D globe.
 
 ![Architecture](docs/threatmap-schema-new.png)
 
 ## Screenshots
 
-![ThreatMap Globe](docs/threatmap-screen.png)
+Screenshots use synthetic demo data.
 
-![Attack Detail Modal](docs/threatmap-attack-detail.png)
+![Globe with live feed](docs/threatmap-screen.png)
+
+![Attacker profile](docs/threatmap-attack-detail.png)
+
+![Analytics](docs/threatmap-analytics.png)
 
 ---
 
-## What it does
+## What it shows
 
-Cowrie (SSH/Telnet) and OpenCanary (HTTP/FTP/MySQL/Redis) honeypots run on two Oracle Cloud VMs and capture real attacks from the internet. Events flow over WireGuard VPN → Fluentd → Kafka into a Python backend that enriches each one with geolocation (MaxMind GeoLite2), threat intelligence (AlienVault OTX, Abuse.ch, AbuseIPDB), and host data (Shodan: open ports, CVEs, software banners, HTTP titles, SSL certs). Enriched events are persisted to MongoDB and broadcast over WebSocket to a React frontend that renders them as animated arcs on a 3D globe in real time.
+**Globe.** Each event animates an arc from the attacker's location to the honeypot. The side panel has two tabs:
+- **Live feed:** one row per attacker IP, with badges for NEW (first time seen), MULTI (has used several
+  protocols), HOT (more than 10 events per minute) and THREAT (in a threat feed or AbuseIPDB score ≥ 50).
+- **Today:** today's numbers, the 24h/7d activity chart, top countries, attackers and techniques.
 
-The stats panel has three tabs. **Feed** shows a live deduped event stream with attacker badges (HOT, MULTI, RPT, THREAT) and the detected attack technique inline. **Stats** breaks down attack types, protocols, and sensor activity. **Intel** shows credential leaderboards, top shell commands and HTTP paths, and a PROBES DETECTED leaderboard that classifies attacks into CVE-tier signatures (Log4Shell, Shellshock, PHPUnit RCE) and technique-tier patterns (C2 beacon, SSH key injection, system recon, brute force). Clicking any event opens a detail modal with the full attacker profile: geo, credentials, AbuseIPDB score, Shodan data, and all techniques observed from that IP.
+Clicking an attacker opens their profile: the event you clicked, first and last seen, every technique
+observed, reputation (AbuseIPDB, threat feeds), Shodan host data and the last 25 events.
 
-An **Analytics** page (ANALYTICS button, top-left of the globe) provides a full-page drill-down: 7-day attack density heatmap, AbuseIPDB and Shodan API usage charts, score distribution, CVE and port landscape, top attacker networks, a per-IP breakdown of today's attackers with cache hit rate, and a **Pipeline Health** section showing last-seen time per sensor and protocol with green/yellow/red status indicators.
+**Analytics** (`#analytics`). Every panel uses the same window: today, 7, 30 or 90 days.
+- Overview: events, unique IPs, new IPs, share from known threats, logins accepted, commands run.
+- Activity: daily volume stacked by protocol, plus a day × hour heatmap.
+- Who: top attackers (clickable), countries, hosting networks, protocols, event types.
+- What they try: techniques/CVE signatures, usernames, passwords, shell commands, HTTP paths, Redis commands.
+- Sensors & pipeline: last event per sensor and protocol, Kafka connection and lag, enrichment queue,
+  processed/skipped/failed counts, threat-feed freshness, and API calls and rate limits since restart.
+
+---
+
+## Architecture
+
+### Data model (MongoDB)
+
+| Collection | One document per | Purpose | Expires |
+|---|---|---|---|
+| `events` | honeypot event | Lean event record (no copied enrichment) | 90 days after the event (`_ts`) |
+| `attackers` | source IP | Counters, first/last seen, protocols, per-IP event-type and technique counts, cached AbuseIPDB/Shodan data, last report time | 90 days after last seen |
+| `rollups` | (day, dimension, value) | Daily counters behind every dashboard number, e.g. `{dim: "password", day, key: "123456", n}` | 91 days |
+| `meta` | — | Schema version, Kafka offsets, persisted AbuseIPDB blacklist | — |
+
+Because events, attackers and rollups expire on the same horizon (`RETENTION_DAYS`), every number on
+the dashboard describes the same window. Values like passwords live in `rollups.key`, not in field
+names, so attacker-controlled strings can't break updates and no document can grow past 16 MB.
+
+### Pipeline guarantees
+
+- **No silent loss on restart.** Processed Kafka offsets are saved to MongoDB every 10s. On restart the
+  consumer resumes from them, so events produced while the backend was down are processed.
+  (Manual partition assignment is kept because the cluster's group coordinator is unreliable.)
+- **Backpressure, not dropping.** When enrichment falls behind, the consumer waits and Kafka buffers.
+- **Replays don't flood the globe.** Events older than `LIVE_BROADCAST_MAX_AGE_S` are stored but not broadcast.
+- **Exact per-IP flags.** One atomic `find_one_and_update` per event on `attackers` returns the previous
+  state, so new/returning/multi-protocol flags are exact even with concurrent workers. It also brings
+  back the cached enrichment in the same round trip.
+- **Slow browsers can't stall the pipeline.** Each WebSocket client has its own bounded queue.
+- **Poison messages are skipped**, counted and logged. They never cause a reconnect loop.
+- **Run exactly one backend replica** (`replicas: 1`, `strategy: Recreate`). With manual assignment, a second
+  replica would consume every partition again and double-count.
+
+### Threat intelligence
+
+Feeds only *classify* attackers. Arcs come from real honeypot connections, never from a feed.
+
+| Source | Refresh | Notes |
+|---|---|---|
+| AlienVault OTX | full load at startup and every 24h; incremental merge every 5 min | IPv4 indicators from subscribed pulses |
+| Abuse.ch Feodo Tracker | every 5 min | botnet C2 IPs |
+| AbuseIPDB blacklist | at most every 8h (free plan: 5/day) | confidence ≥ 90, persisted in `meta` so restarts don't spend quota |
+| AbuseIPDB check | per IP, cached 24h in `attackers` | score ≥ 50 marks the IP as a known threat |
+| AbuseIPDB report | per IP, at most once per 24h | Cowrie login/command events only; disable with `ABUSEIPDB_REPORT=false` |
+| Shodan host | per IP, cached 30 days in `attackers` | rate-limited to ~1 req/s; host lookups cost no credits on Membership |
+
+Every feed is kept separately and refreshed independently, so a failed or partial refresh never wipes
+another feed. When an API returns HTTP 429 the backend pauses calls to it until `Retry-After`. Failed
+lookups are not retried for 10 minutes.
 
 ---
 
@@ -26,239 +99,201 @@ An **Analytics** page (ANALYTICS button, top-left of the globe) provides a full-
 
 | Layer | Technology |
 |---|---|
-| Honeypots | [Cowrie](https://github.com/cowrie/cowrie) SSH+Telnet + [OpenCanary](https://github.com/thinkst/opencanary) HTTP/FTP/MySQL/Redis (Docker, `--network host`) on two Oracle Cloud E2.1.Micro VMs |
-| Log shipping | Fluent-Bit → WireGuard VPN → Fluentd → Kafka (Strimzi) |
-| Backend | Python 3.12, FastAPI, kafka-python, Motor (MongoDB), httpx |
-| Geolocation | MaxMind GeoLite2 City (local `.mmdb`, downloaded at pod start) |
-| Threat intel | AlienVault OTX + Abuse.ch Feodo Tracker (polled every 5 min) + AbuseIPDB (per-IP check with 24h cache backed by MongoDB, blacklist min 8h interval persisted in MongoDB, auto-reports attackers) |
-| Host intel | Shodan (open ports, CVEs, tags, org, OS - per-IP host lookups with 30-day cache backed by MongoDB; on-demand scans for known-threat IPs with no data, capped at 80 scan credits/month; Membership plan) |
+| Honeypots | [Cowrie](https://github.com/cowrie/cowrie) + [OpenCanary](https://github.com/thinkst/opencanary) (Docker, `--network host`) on two Oracle Cloud E2.1.Micro VMs |
+| Log shipping | Fluent-Bit → WireGuard → Fluentd → Kafka (Strimzi) |
+| Backend | Python 3.12, FastAPI, kafka-python-ng, PyMongo async API, httpx |
+| Persistence | MongoDB ≥ 4.2 (CI tests against 4.4) |
 | Frontend | React 18, react-globe.gl, Vite |
-| Persistence | MongoDB |
-
----
+| Secrets | HashiCorp Vault + ExternalSecrets |
 
 ## Repo structure
 
 ```
-threatmap/
-├── backend/
-│   ├── main.py              FastAPI app, WebSocket broadcaster, REST endpoints
-│   ├── kafka_consumer.py    Kafka consumer, GeoIP enrichment, MongoDB persistence
-│   ├── geoip.py             MaxMind GeoLite2 wrapper
-│   ├── otx_poller.py        OTX + Feodo + AbuseIPDB blacklist poller; per-IP AbuseIPDB check (24h cache, MongoDB L2); Shodan host lookup (30d cache, MongoDB L2); auto-reports attackers
-│   ├── db.py                Async MongoDB connection (Motor)
-│   ├── requirements.txt
-│   └── Dockerfile
-├── frontend/
-│   ├── src/
-│   │   ├── App.jsx              Root component, WebSocket state, history loader
-│   │   ├── components/
-│   │   │   ├── GlobeMap.jsx     react-globe.gl 3D globe with arc + point layers
-│   │   │   ├── StatsPanel.jsx   Live feed, top countries, total counter
-│   │   │   ├── EventDetail.jsx  Click-to-expand modal with full attack detail
-│   │   │   └── AnalyticsPage.jsx Full-page analytics: heatmap, API usage, IP breakdown, CVE/port landscape
-│   │   └── hooks/
-│   │       ├── useWebSocket.js  Auto-reconnecting WebSocket hook
-│   │       └── useWindowSize.js Reactive window dimensions + isMobile flag (< 768px)
-│   ├── index.html
-│   ├── vite.config.js
-│   ├── nginx.conf
-│   └── Dockerfile
-├── docs/
-│   ├── honeypot-setup.md    Full VM setup guide (WireGuard, Cowrie, Fluent-Bit)
-│   └── threatmap-architecture.png
-└── .github/workflows/
-    └── ci.yml               Build + push backend and frontend to GHCR on push to main
+backend/
+  main.py          FastAPI app: routes, startup/shutdown
+  pipeline.py      Kafka consumer thread, enrichment workers, offsets, live broadcast
+  parsing.py       Cowrie/OpenCanary record → normalised event (pure)
+  signatures.py    Technique / CVE payload signatures
+  attackers.py     Per-IP upsert, cached AbuseIPDB/Shodan lookups, reporting
+  intel.py         Threat feeds and external API clients
+  rollups.py       Daily counter buffer + flusher
+  queries.py       Read-side queries for the API
+  hub.py           WebSocket fan-out
+  migrations.py    Versioned one-time data migration (also runnable as a script)
+  db.py, geoip.py, config.py
+  tests/           Unit tests + integration tests against a real MongoDB
+frontend/src/
+  App.jsx                    Globe page, live events, routing (#analytics)
+  components/GlobeMap.jsx    3D globe
+  components/StatsPanel.jsx  Live feed + today panel (desktop side panel / mobile sheet)
+  components/AttackerDetail.jsx  Attacker profile modal
+  components/AnalyticsPage.jsx   Analytics dashboard
+  components/ThreatToast.jsx     Toasts for known threats / high abuse scores
+  components/ui.jsx          Shared UI pieces
+  lib/theme.js, lib/api.js   Colours/labels, fetch helpers
+docs/                        Honeypot setup, backup/restore, roadmap
 ```
 
 ---
 
-## Backend environment variables
+## Configuration
+
+### Backend environment variables
 
 | Variable | Default | Description |
 |---|---|---|
 | `KAFKA_BOOTSTRAP` | `kafka-kafka-bootstrap.kafka.svc.cluster.local:9092` | Kafka bootstrap servers |
 | `KAFKA_TOPIC` | `attack-events` | Topic to consume |
 | `KAFKA_SECURITY_PROTOCOL` | `PLAINTEXT` | `SASL_PLAINTEXT` or `SASL_SSL` for auth |
-| `KAFKA_SASL_MECHANISM` | - | `SCRAM-SHA-512` when using SASL |
-| `KAFKA_USERNAME` | - | Kafka SCRAM username |
-| `KAFKA_PASSWORD` | - | Kafka SCRAM password |
+| `KAFKA_SASL_MECHANISM` | – | e.g. `SCRAM-SHA-512` |
+| `KAFKA_USERNAME` / `KAFKA_PASSWORD` | – | Kafka SCRAM credentials |
 | `MONGO_URI` | `mongodb://localhost:27017` | MongoDB connection string |
 | `MONGO_DB` | `threatmap` | Database name |
-| `GEOIP_DB_PATH` | `/data/GeoLite2-City.mmdb` | Path to MaxMind mmdb file |
-| `OTX_API_KEY` | - | AlienVault OTX API key (optional, enriches known-threat flags) |
-| `ABUSEIPDB_API_KEY` | - | AbuseIPDB API key - per-IP confidence score, score ≥50 sets known_threat=true |
-| `SHODAN_API_KEY` | - | Shodan Membership API key - per-IP host data (ports, CVEs, tags, org); 30-day cache (MongoDB-backed) to stay within 100 credits/month |
-| `HOME_LAT` | `45.4654` | Destination latitude (arc endpoint on the globe) |
-| `HOME_LON` | `9.1859` | Destination longitude (arc endpoint on the globe) |
-| `ENRICHMENT_WORKERS` | `8` | Number of concurrent async workers enriching events (AbuseIPDB/Shodan/Mongo lookups run in parallel instead of blocking the Kafka consumer one event at a time) |
-| `ENRICHMENT_QUEUE_MAXSIZE` | `500` | Max queued raw events awaiting enrichment; oldest is dropped if full to keep the feed live rather than backlogged |
+| `GEOIP_DB_PATH` | `/data/GeoLite2-City.mmdb` | MaxMind GeoLite2 City database |
+| `OTX_API_KEY` | – | AlienVault OTX key (optional) |
+| `ABUSEIPDB_API_KEY` | – | AbuseIPDB key (optional) |
+| `ABUSEIPDB_REPORT` | `true` | Auto-report Cowrie attackers to AbuseIPDB |
+| `SHODAN_API_KEY` | – | Shodan key (optional) |
+| `HOME_LAT` / `HOME_LON` | `45.4654` / `9.1859` | Arc destination on the globe |
+| `RETENTION_DAYS` | `90` | Retention for events, attackers and rollups. Changing it later needs the TTL indexes updated (`collMod`) |
+| `ENRICHMENT_WORKERS` | `8` | Concurrent enrichment workers |
+| `ENRICHMENT_QUEUE_MAXSIZE` | `500` | Queue between Kafka and workers; when full, the consumer waits |
+| `LIVE_BROADCAST_MAX_AGE_S` | `120` | Older events (replays) are stored but not sent to the globe |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins (API is read-only, GET only) |
 
----
+Frontend: `VITE_WS_URL` overrides the WebSocket URL (default: same host, `/ws/events`).
 
-## Frontend environment variables
+### Vault secrets
 
-| Variable | Default | Description |
-|---|---|---|
-| `VITE_WS_URL` | auto-detected from `window.location` | WebSocket URL override |
+Secrets live in HashiCorp Vault (KV v2, mount `secret/`) and are synced to Kubernetes with ExternalSecrets.
+They are populated by `ansible/tasks/load_threatmap_credentials_into_vault.yml` (Stage 5 playbook), which is
+Vault-first: it only prompts for missing keys and auto-generates the MongoDB and Kafka passwords.
 
----
+| Vault path | Keys |
+|---|---|
+| `secret/threatmap/otx` | `otx_api_key` |
+| `secret/threatmap/abuseipdb` | `api_key` |
+| `secret/threatmap/shodan` | `api_key` |
+| `secret/threatmap/maxmind` | `license_key`, `account_id` |
+| `secret/threatmap/mongodb` | `password` |
+| `secret/kafka/threatmap` | `username`, `password` (also written to `threatmap-backend-kafka-secret` in the `kafka` namespace for the Strimzi `KafkaUser`) |
 
-## Threat intelligence - how it works
+### Access
 
-**Important:** OTX, Feodo, and AbuseIPDB are **enrichment feeds, not event sources**. They do not generate arcs on the globe. Event sources are Cowrie (SSH) and OpenCanary (HTTP, FTP, MySQL, Redis, Telnet, RDP, MSSQL) — an arc appears only when a real connection hits one of those honeypot services.
-
-The feeds act as lookup tables to classify attackers:
-
-| Feed | What it contains | How it appears in the UI |
-|---|---|---|
-| **AlienVault OTX** | C2 server IPs from subscribed threat intel pulses | `known_threat=true` → red dot + KNOWN THREAT banner, *only if that IP also attacks the honeypot* |
-| **Abuse.ch Feodo Tracker** | Botnet C2 IPs (Emotet, QakBot, TrickBot) | Same as OTX |
-| **AbuseIPDB blacklist** | High-confidence (≥90%) reported abuser IPs, min 8h interval (persisted in MongoDB `meta` collection to survive restarts) | Same - flags IP as known threat |
-| **AbuseIPDB check (per-IP)** | Real-time reputation score for each attacker IP | Score bar, total reports, distinct reporters, ISP in the detail modal |
-| **AbuseIPDB report** | Auto-reports each attacker back to the community | No UI effect - contributes to the public blocklist |
-| **Shodan host lookup** | Open ports, known CVEs, tags (malware/tor/self-signed/etc.), org, OS, hostname for each attacker IP | SHODAN section in detail modal; 30-day per-IP cache backed by MongoDB `ip_cache` (host lookups are free on Membership — no credit cost) |
-| **Shodan on-demand scan** | Submits a fresh Shodan scan for known-threat IPs that have no host data yet | Results appear in the detail modal after ~10 min; capped at 80 scan credits/month (hard limit is 100); scan progress shown in Analytics |
-
-OTX and Feodo focus on C2 infrastructure; AbuseIPDB covers a broader range of attack patterns and tends to produce the most matches against honeypot traffic.
-
----
-
-## Vault secrets
-
-All secrets are stored in HashiCorp Vault (KV v2 mount: `secret/`) and synced to Kubernetes via ExternalSecrets. Populated by `ansible/tasks/load_threatmap_credentials_into_vault.yml` (Stage 5 playbook).
-
-| Vault path | Keys | Description |
-|---|---|---|
-| `secret/threatmap/otx` | `otx_api_key` | AlienVault OTX API key (otx.alienvault.com) |
-| `secret/threatmap/abuseipdb` | `api_key` | AbuseIPDB API key (abuseipdb.com → API) |
-| `secret/threatmap/shodan` | `api_key` | Shodan Membership API key (account.shodan.io) |
-| `secret/threatmap/maxmind` | `license_key`, `account_id` | MaxMind account credentials for GeoLite2 download |
-| `secret/threatmap/mongodb` | `password` | MongoDB `threatmap` user password (auto-generated if absent) |
-| `secret/kafka/threatmap` | `username`, `password` | Kafka SCRAM-SHA-512 credentials for consumer + producer (auto-generated if absent) |
-
-The `kafka/threatmap` password is also written to the Kubernetes secret `threatmap-backend-kafka-secret` in the `kafka` namespace, which Strimzi reads to provision the `threatmap-backend` KafkaUser.
-
-The Stage 5 Ansible playbook is Vault-first: it checks each secret in Vault and only prompts interactively if the key is not found. MongoDB and Kafka passwords are auto-generated on first run and preserved on subsequent runs. No credentials file is needed.
+The API and dashboard have **no authentication**. Put them behind ingress Basic Auth or an OIDC proxy
+before exposing them (see [roadmap](docs/roadmap.md#security)).
 
 ---
 
 ## API
 
+All windows (`days`) are whole UTC days: `1` = today, `7` = today and the previous 6 days. Allowed values: `1, 7, 30, 90`.
+
 | Endpoint | Description |
 |---|---|
-| `GET /api/events/recent?limit=200` | Last N enriched attack events from MongoDB |
-| `GET /api/stats` | Total count + unique IP count + top 10 countries/IPs (with country code) + protocol breakdown + honeypot breakdown (with per-protocol split) + attack type breakdown |
-| `GET /api/stats/hourly` | Attack count per hour for the last 24 hours |
-| `GET /api/stats/daily` | Attack count per day for the last 7 days |
-| `GET /api/stats/orgs` | Top 10 attacker hosting providers (Shodan org or AbuseIPDB ISP) |
-| `GET /api/stats/credentials` | Top 10 usernames and top 10 passwords tried across all attacks |
-| `GET /api/stats/commands` | Top 10 shell commands executed in `cowrie.command.input` events |
-| `GET /api/stats/http-paths` | Top 15 HTTP paths probed against OpenCanary HTTP honeypot |
-| `GET /api/stats/redis-commands` | Top 15 Redis commands issued against OpenCanary Redis honeypot |
-| `GET /api/stats/vulns` | Top 10 attack techniques / CVE signatures across all events |
-| `GET /api/ip/{ip}/stats` | Per-IP history: total attacks, first/last seen, event type breakdown, techniques observed |
-| `GET /api/analytics/overview` | Aggregate totals: events all-time/today/yesterday, known threats today, unique IPs, AbuseIPDB/Shodan usage, Shodan on-demand scan count this month, threat rate |
-| `GET /api/analytics/timeline` | 7-day attack density heatmap: `[{dow, hour, count}]` grouped by ISO day-of-week and hour |
-| `GET /api/analytics/intelligence` | Threat intel landscape: AbuseIPDB score distribution, top CVEs/ports/Shodan tags, daily API usage for last 7 days, top attacker orgs |
-| `GET /api/analytics/ips` | Today's IP breakdown: unique/new/repeat counts, AbuseIPDB checks and cache hits, top 25 IPs with country, protocols, abuse score, org |
-| `GET /api/health/pipeline` | Last event time per sensor and per protocol with green/yellow/red status (green <5 min, yellow <30 min, red >30 min) |
-| `WS /ws/events` | Live event stream (JSON, one event per message) |
+| `GET /api/events/recent?limit=100` | Latest events (1–500) |
+| `GET /api/summary?days=1` | Totals (events, unique/new IPs, known-threat events) and breakdowns: protocols, sensors, software, event types, top countries, IPs, networks, techniques, usernames, passwords, commands, Redis commands, HTTP paths |
+| `GET /api/timeseries?days=7` | `daily` (per-protocol counts per day), `hourly` (last 24 hours, ending with the current hour), `heatmap` (7 × 24, weekday × UTC hour) |
+| `GET /api/ip/{ip}` | Attacker profile: counters, first/last seen, techniques, event types, reputation, Shodan data, last 25 events |
+| `GET /api/health` | Last event per sensor/protocol (green < 5 min, yellow < 30 min, red), pipeline stats, migration status, threat-feed and API status |
+| `GET /api/blocklist?days=7&min_events=1` | Plain-text list of attacker IPs (see below) |
+| `WS /ws/events` | Live event stream (one JSON event per message) |
 | `GET /healthz` | Liveness probe |
 
-### Event schema
+### Blocklist
 
-Each event (WebSocket or REST) contains:
+`/api/blocklist` returns every IP seen by a honeypot in the last `days` days, one per line. Nobody
+legitimate connects to a honeypot, so this list has no false positives. You can feed it to a firewall,
+[CrowdSec](https://www.crowdsec.net/) or fail2ban to protect real servers.
+
+### Live event schema
 
 ```json
 {
-  "timestamp": "2026-06-18T06:00:00Z",
+  "timestamp": "2026-11-28T15:30:00.123000+00:00",
   "src_ip": "1.2.3.4",
-  "src_lat": 37.5,
-  "src_lon": 127.0,
-  "src_country": "South Korea",
-  "src_country_code": "KR",
-  "src_city": "Seoul",
-  "dst_lat": 45.4654,
-  "dst_lon": 9.1859,
-  "event_type": "cowrie.login.failed",
-  "username": "root",
-  "password": "123456",
-  "honeypot": "honeypot-eu-01",
-  "protocol": "ssh",
-  "command": "cat /etc/passwd",
-  "path": "/wp-login.php",
-  "duration": 4.2,
-  "known_threat": true,
-  "abuse_score": 100,
-  "abuse_total_reports": 5823,
-  "abuse_distinct_users": 1234,
-  "abuse_last_reported": "2026-06-20T08:00:00+00:00",
-  "abuse_isp": "Consortium GARR",
-  "abuse_usage_type": "Data Center/Web Hosting/Transit",
-  "abuse_is_tor": false,
-  "shodan_ports": [22, 80, 443],
-  "shodan_tags": ["self-signed", "malware"],
-  "shodan_vulns": ["CVE-2021-44228", "CVE-2017-0144"],
-  "shodan_org": "DigitalOcean LLC",
-  "shodan_hostnames": ["scanner.example.com"],
-  "shodan_os": null,
-  "shodan_last_update": "2026-06-15T12:00:00",
-  "threat_source": "Feodo Tracker",
-  "is_returning": true,
-  "is_multi": true,
-  "previous_count": 14,
-  "is_hot": false,
-  "vuln_hint": { "label": "SSH key injection", "cve": null, "tier": "technique" }
+  "src_lat": 37.5, "src_lon": 127.0,
+  "src_country": "South Korea", "src_country_code": "KR", "src_city": "Seoul",
+  "dst_lat": 45.4654, "dst_lon": 9.1859,
+  "event_type": "cowrie.command.input",
+  "protocol": "ssh", "honeypot": "honeypot-eu-01", "software": "cowrie",
+  "username": null, "password": null,
+  "command": "cat /proc/cpuinfo", "path": null, "duration": null,
+  "known_threat": true, "threat_source": "AbuseIPDB", "abuse_score": 100,
+  "org": "DigitalOcean, LLC",
+  "technique": { "label": "System recon", "cve": null, "tier": "technique" },
+  "is_new": false, "is_returning": true, "is_multi": false, "is_hot": false, "previous_count": 14
 }
 ```
 
-### Event type color scheme
-
-| `event_type` | Arc color | Meaning |
-|---|---|---|
-| `cowrie.login.success` | Red | Attacker got past authentication |
-| `cowrie.login.failed` | Amber | Brute-force attempt |
-| `cowrie.command.input` | Orange | Active session, commands executed |
-| `cowrie.session.connect` / `cowrie.session.closed` | Grey | Connection noise, not interesting |
-| `opencanary.http.request` | Purple | HTTP probe against fake NAS login page |
-| `opencanary.ftp.login` | Cyan | FTP login attempt |
-| `opencanary.mysql.login` | Green | MySQL login attempt |
-| `opencanary.redis.command` | Orange | Redis command issued against fake Redis server |
+`/api/events/recent` returns the same fields except the `is_*` flags and `previous_count`, which are
+only known at the moment of the event.
 
 ---
+
+## Upgrading existing data (schema v1)
+
+The first start of this version runs a one-time migration in the background, before the Kafka
+consumer starts. The API keeps answering while it runs and `/api/health` shows its progress.
+**It only adds data:**
+
+1. gives events that never had `_ts` one (they were never expiring), adds a `technique` field next to
+   the old `vuln_hint` (with corrected labels), and adds `software`/`org`;
+2. builds `attackers` from events and merges in the old `ip_cache`;
+3. builds `rollups` from events;
+4. drops indexes the new code doesn't use (the previous image recreates its own if you roll back).
+
+Old collections and fields stay where they are, so **rolling back to the previous image is safe**.
+Every step is idempotent: if it fails, restart the pod and it resumes. You can also run it by hand:
+`kubectl -n threatmap exec deploy/threatmap-backend -- python migrations.py`.
+
+Once you're happy with the new version, **take a backup** ([docs/mongodb-backup-restore.md](docs/mongodb-backup-restore.md))
+and reclaim the space. This step is irreversible: it strips the enrichment copied into every old event,
+deletes junk events (unknown OpenCanary logtypes) and drops the old `stats` and `ip_cache` collections.
+
+```bash
+kubectl -n threatmap exec deploy/threatmap-backend -- python migrations.py --prune-legacy
+```
+
+There are no stored Kafka offsets on the first start, so the consumer starts at the end of the topic.
+Events produced during that one migration window are not processed.
+
+---
+
+## Development
+
+```bash
+# Backend
+cd backend
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+docker run -d --rm -p 27099:27017 mongo:4.4          # tests use MONGO_TEST_URI, default localhost:27099
+.venv/bin/pytest -q && .venv/bin/ruff check .
+uvicorn main:app --reload                             # needs Kafka, MongoDB and a GeoLite2 mmdb
+
+# Frontend (proxies /api and /ws to localhost:8000)
+cd frontend
+npm ci && npm run dev
+```
+
+The integration tests are skipped if no MongoDB is reachable. CI runs lint, backend tests (against MongoDB 4.4)
+and the frontend build. Images are published only if all of them pass.
 
 ## Honeypot setup
 
-See [docs/honeypot-setup.md](docs/honeypot-setup.md) for the full guide covering ([Cowrie](https://github.com/cowrie/cowrie) + [OpenCanary](https://github.com/thinkst/opencanary)):
-- Oracle Cloud VM provisioning
-- WireGuard VPN tunnel setup
-- SSH port migration (real SSH → 2222, Cowrie → 2223 via iptables redirect)
-- Cowrie Docker setup with named volume and custom config
-- Fluent-Bit configuration (TLS + shared key auth to Fluentd)
-- End-to-end pipeline verification
+See [docs/honeypot-setup.md](docs/honeypot-setup.md): Oracle Cloud VMs, WireGuard, SSH port migration,
+Cowrie and OpenCanary in Docker, Fluent-Bit (TLS + shared key) and end-to-end verification.
 
-**Critical Fluent-Bit setting:** the Forward output to Fluentd must include `time_as_integer On`. Without it, Fluent-Bit sends timestamps as msgpack `EventTime` extension objects which Fluentd rejects with `skip invalid event`, silently dropping all events.
-
-```ini
-[OUTPUT]
-    Name          forward
-    Match         cowrie
-    Host          <fluentd-ip>
-    Port          24224
-    Shared_Key    <shared-key>
-    tls           On
-    tls.verify    Off
-    time_as_integer On
-```
-
----
+**Critical Fluent-Bit setting:** the Forward output to Fluentd must set `time_as_integer On`. Otherwise
+Fluent-Bit sends msgpack `EventTime` timestamps, which Fluentd rejects with `skip invalid event` and
+silently drops every event.
 
 ## Images
 
-Published to GHCR on every push to `main`:
+Published to GHCR on every push to `main` (after tests pass), tagged `latest` and `sha-<commit>`:
 
 ```
-ghcr.io/marmila/threatmap-backend:latest
-ghcr.io/marmila/threatmap-frontend:latest
+ghcr.io/marmila/threatmap-backend
+ghcr.io/marmila/threatmap-frontend
 ```
+
+Pin deployments to a `sha-` tag rather than `latest` so a rollback is one line.

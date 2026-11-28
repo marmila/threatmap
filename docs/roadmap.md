@@ -6,21 +6,20 @@ Backlog of planned improvements, grouped by area.
 
 ## Alerts
 
-- **Telegram bot** — push notification on `cowrie.login.success`, `known_threat=true`, or `abuse_score >= 90`; backend webhook call after enrichment in `kafka_consumer.py`. No dashboard watching required.
+- **Telegram bot** — push notification on `cowrie.login.success`, `known_threat=true`, or `abuse_score >= 90`; backend webhook call after enrichment in `pipeline.process()`. No dashboard watching required.
 - **Daily digest** — automated morning message: yesterday's event count, unique IPs, top country, known threat hits, AbuseIPDB quota used. Single Telegram message, cron-triggered or backend-scheduled.
-- **Honeypot health alert** — if no events arrive in N minutes, send an alert; detects Fluent-Bit crash, WireGuard drop, or Kafka issue silently killing the pipeline.
-- **Quota warning** — alert when AbuseIPDB checks exceed 800/day so you can react before hitting the wall.
-- **In-app live threat toasts** — when a WebSocket event has `known_threat=true` or `abuse_score >= 80`, flash a toast in the UI with IP, country, event type, and abuse score; pure frontend, no backend work; makes the dashboard feel alive without needing Telegram open.
+- **Honeypot health alert** — if no events arrive in N minutes, send an alert; detects Fluent-Bit crash, WireGuard drop, or Kafka issue silently killing the pipeline. `/api/health` already exposes per-sensor freshness, Kafka lag and failure counts, so this is just a poller + notifier.
+- **Quota warning** — alert when AbuseIPDB/Shodan report HTTP 429 (`/api/health` → `intel.*.blocked_until`).
 
 ---
 
 ## New honeypot protocols (OpenCanary)
 
-Each needs: OCI ingress rule, iptables rule, OpenCanary config key, `_OPENCANARY_LOGTYPES` entry in `kafka_consumer.py`, arc color in `GlobeMap.jsx`.
+Each needs: OCI ingress rule, iptables rule, OpenCanary config key, `OPENCANARY_LOGTYPES` entry in `backend/parsing.py`, colour/label in `frontend/src/lib/theme.js`.
 
 - **VNC** (port 5900) — common on exposed home servers and Raspberry Pis
 - **Elasticsearch** (port 9200) — data exfiltration probes, index deletion attacks
-- **HTTP Proxy** (port 8080) — already in `_OPENCANARY_LOGTYPES` (logtype 4000), just needs enabling in OpenCanary config
+- **HTTP Proxy** (port 8080) — already in `OPENCANARY_LOGTYPES` (logtype 4000), just needs enabling in OpenCanary config
 
 ---
 
@@ -47,7 +46,7 @@ Each needs: OCI ingress rule, iptables rule, OpenCanary config key, `_OPENCANARY
 
 - **Third VM in different region** (US East or Asia Pacific) — different attacker populations and timing patterns; adds a third arc origin on the globe; exposes geographic targeting differences
 - **MongoDB backup to RustFS** — migrate daily cron backup (currently mongodump → SCP to honeypot) to S3-compatible RustFS for proper offsite storage
-- **Backend HPA** — horizontal pod autoscaler on the backend during traffic spikes; enrichment queue backs up under high attack volume
+- **Do not scale the backend horizontally** — the consumer uses manual partition assignment (the group coordinator is broken), so every replica would consume every partition and double-count. Run exactly one replica (`replicas: 1`, `strategy: Recreate`). Scaling would first need a working consumer group.
 - **AbuseIPDB threshold gating** — only call AbuseIPDB for IPs with >= 3 events in the last hour; cuts quota usage significantly without losing coverage on serious attackers
 
 ---
@@ -55,7 +54,7 @@ Each needs: OCI ingress rule, iptables rule, OpenCanary config key, `_OPENCANARY
 ## Intelligence
 
 - **Interaction depth score** — score each attacker by engagement level: connection=1, auth attempt=2, login success=5, command executed=10, file downloaded=20; surface "engaged attackers" vs mass scanners in the feed; pure backend enrichment, no new infrastructure
-- **MITRE ATT&CK mapping** — formalize `vuln_hint` labels to ATT&CK tactics and technique IDs (T1110 brute force, T1059 command execution, T1105 file transfer, etc.); show tactic in event detail modal; makes the tool speak the language of actual threat intel reports
+- **MITRE ATT&CK mapping** — formalize `technique` labels to ATT&CK tactics and technique IDs (T1110 brute force, T1059 command execution, T1105 file transfer, etc.); show tactic in event detail modal; makes the tool speak the language of actual threat intel reports
 - **HaveIBeenPwned credential check** — on `cowrie.login.success`, check the password against HIBP's k-anonymity password API (free, no PII sent); surface "this password appears in 14M breach records" in event detail; tracks whether attackers use real-world leaked credentials
 - **Canary credentials** — plant specific fake username/password combos in Cowrie `userdb.txt`; if those exact credentials later appear in attacks from a different IP, it means someone harvested and redistributed them; tracks credential laundering in the wild
 - **Campaign detection** — group IPs by ASN + time window + credential patterns; surface "these 40 IPs are one scan campaign" vs random internet noise; store as `campaigns` collection in MongoDB
@@ -85,7 +84,6 @@ Each needs: OCI ingress rule, iptables rule, OpenCanary config key, `_OPENCANARY
 
 - **Attack wave detection** — show events-per-minute chart to surface burst attacks vs steady background noise
 - **Returning attacker rate** — what % of today's IPs were also seen yesterday, last week? Tracks whether the attacker pool is rotating or persistent
-- **Threat feed export** — `/api/blocklist` endpoint returning high-confidence IPs (abuse_score >= 90 OR known_threat=true) as a plain text list; usable directly in firewall rules or fail2ban
 
 ---
 
