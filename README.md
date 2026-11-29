@@ -12,7 +12,7 @@ VMs capture real attacks. Events flow over WireGuard → Fluentd → Kafka into 
 enriches them (MaxMind GeoLite2, AlienVault OTX, Abuse.ch Feodo, AbuseIPDB, Shodan), stores them in
 MongoDB and streams them over WebSocket to a 3D globe.
 
-![Architecture](docs/threatmap-schema-new.png)
+![Architecture](docs/threatmap-architecture.svg)
 
 ## Screenshots
 

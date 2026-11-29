@@ -1,0 +1,294 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" font-family="Consolas, 'DejaVu Sans Mono', Menlo, monospace" xml:space="preserve">
+  <style>
+    text { white-space: pre; }
+    .title { fill: #f1f5f9; font-size: 26px; font-weight: bold; }
+    .sub { fill: #94a3b8; font-size: 13px; }
+    .h { font-size: 14px; font-weight: bold; letter-spacing: 1px; }
+    .ch { font-size: 11.5px; font-weight: bold; letter-spacing: 0.5px; }
+    .b { fill: #cbd5e1; font-size: 10.5px; }
+    .d { fill: #94a3b8; font-size: 10.5px; }
+    .lbl { font-size: 10px; }
+    .box { fill: #0b0f17; stroke-width: 1.5; }
+    .card { fill: #111827; stroke-width: 1; }
+  </style>
+  <defs>
+    <marker id="a-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f87171"/></marker>
+    <marker id="a-vio" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c084fc"/></marker>
+    <marker id="a-grn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4ade80"/></marker>
+    <marker id="a-cyn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#22d3ee"/></marker>
+    <marker id="a-amb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#fbbf24"/></marker>
+  </defs>
+
+  <rect width="1600" height="1000" fill="#05070c"/>
+
+  <text x="800" y="42" text-anchor="middle" class="title">ThreatMap — Architecture</text>
+  <text x="800" y="68" text-anchor="middle" class="sub">Cowrie + OpenCanary → Fluent-Bit → WireGuard → Fluentd → Kafka → FastAPI → MongoDB / WebSocket → React globe</text>
+
+  <!-- INTERNET -->
+  <rect x="20" y="100" width="190" height="230" rx="8" class="box" stroke="#e879f9"/>
+  <text x="36" y="126" class="h" fill="#e879f9">INTERNET</text>
+  <text x="36" y="156" class="b">Global attackers</text>
+  <text x="36" y="176" class="b">SSH / Telnet bots</text>
+  <text x="36" y="196" class="b">HTTP / FTP scanners</text>
+  <text x="36" y="216" class="b">MySQL / MSSQL / RDP</text>
+  <text x="36" y="236" class="b">Redis probes</text>
+  <text x="36" y="256" class="b">Brute force, exploits</text>
+  <text x="36" y="276" class="b">Malware droppers</text>
+  <path d="M210,170 H236" stroke="#f87171" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a-red)"/>
+  <path d="M210,215 H236" stroke="#f87171" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a-red)"/>
+  <path d="M210,260 H236" stroke="#f87171" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a-red)"/>
+
+  <!-- ORACLE CLOUD -->
+  <rect x="240" y="100" width="420" height="230" rx="8" class="box" stroke="#38bdf8"/>
+  <text x="256" y="126" class="h" fill="#38bdf8">ORACLE CLOUD · eu-milan-1</text>
+  <g>
+    <rect x="256" y="140" width="190" height="175" rx="6" class="card" stroke="#1e3a5f"/>
+    <text x="268" y="160" class="ch" fill="#38bdf8">honeypot-eu-01</text>
+    <rect x="458" y="140" width="190" height="175" rx="6" class="card" stroke="#1e3a5f"/>
+    <text x="470" y="160" class="ch" fill="#38bdf8">honeypot-eu-02</text>
+  </g>
+  <g class="b">
+    <text x="268" y="180" class="d">E2.1.Micro · Ubuntu 22.04</text>
+    <text x="268" y="202" class="b">Cowrie  SSH    22 → 2223</text>
+    <text x="268" y="218" class="b">        Telnet 23 → 2323</text>
+    <text x="268" y="240" class="b">OpenCanary  HTTP · FTP</text>
+    <text x="268" y="256" class="b">MySQL · MSSQL · RDP · Redis</text>
+    <text x="268" y="278" class="d">Docker --network host</text>
+    <text x="268" y="294" class="d">real SSH on 2222</text>
+    <text x="470" y="180" class="d">E2.1.Micro · Ubuntu 22.04</text>
+    <text x="470" y="202" class="b">Cowrie  SSH    22 → 2223</text>
+    <text x="470" y="218" class="b">        Telnet 23 → 2323</text>
+    <text x="470" y="240" class="b">OpenCanary  HTTP · FTP</text>
+    <text x="470" y="256" class="b">MySQL · MSSQL · RDP · Redis</text>
+    <text x="470" y="278" class="d">Docker --network host</text>
+    <text x="470" y="294" class="d">real SSH on 2222</text>
+  </g>
+  <path d="M660,227 H686" stroke="#c084fc" stroke-width="1.5" marker-end="url(#a-vio)"/>
+
+  <!-- INGESTION -->
+  <rect x="690" y="100" width="570" height="230" rx="8" class="box" stroke="#c084fc"/>
+  <text x="706" y="126" class="h" fill="#c084fc">INGESTION</text>
+  <rect x="706" y="140" width="122" height="175" rx="6" class="card" stroke="#3b2a5c"/>
+  <rect x="848" y="140" width="122" height="175" rx="6" class="card" stroke="#3b2a5c"/>
+  <rect x="990" y="140" width="122" height="175" rx="6" class="card" stroke="#3b2a5c"/>
+  <rect x="1132" y="140" width="122" height="175" rx="6" class="card" stroke="#3b2a5c"/>
+  <text x="716" y="162" class="ch" fill="#c084fc">FLUENT-BIT</text>
+  <text x="716" y="184" class="b">on each VM</text>
+  <text x="716" y="202" class="b">tails cowrie.json</text>
+  <text x="716" y="218" class="b">+ opencanary.log</text>
+  <text x="716" y="236" class="b">adds sensor name</text>
+  <text x="716" y="254" class="b">time_as_integer</text>
+  <text x="858" y="162" class="ch" fill="#c084fc">WIREGUARD</text>
+  <text x="858" y="184" class="b">wg0 split tunnel</text>
+  <text x="858" y="202" class="b">10.0.0.0/24</text>
+  <text x="858" y="218" class="b">hub: vpnweb01</text>
+  <text x="858" y="236" class="b">home IP hidden</text>
+  <text x="1000" y="162" class="ch" fill="#c084fc">FLUENTD</text>
+  <text x="1000" y="184" class="b">10.0.0.66:24224</text>
+  <text x="1000" y="202" class="b">TLS + shared key</text>
+  <text x="1000" y="218" class="b">→ Kafka producer</text>
+  <text x="1142" y="162" class="ch" fill="#c084fc">KAFKA</text>
+  <text x="1142" y="184" class="b">Strimzi</text>
+  <text x="1142" y="202" class="b">topic:</text>
+  <text x="1142" y="218" class="b">attack-events</text>
+  <text x="1142" y="236" class="b">1 partition</text>
+  <text x="1142" y="254" class="b">SCRAM-SHA-512</text>
+  <text x="1142" y="272" class="b">retention 24h</text>
+  <path d="M828,227 H844" stroke="#c084fc" stroke-width="1.5" marker-end="url(#a-vio)"/>
+  <path d="M970,227 H986" stroke="#c084fc" stroke-width="1.5" marker-end="url(#a-vio)"/>
+  <path d="M1112,227 H1128" stroke="#c084fc" stroke-width="1.5" marker-end="url(#a-vio)"/>
+
+  <!-- THREAT INTEL -->
+  <rect x="1280" y="100" width="300" height="230" rx="8" class="box" stroke="#f87171"/>
+  <text x="1296" y="126" class="h" fill="#f87171">THREAT INTEL</text>
+  <text x="1296" y="144" class="d">classifies attackers, never makes arcs</text>
+  <text x="1296" y="170" class="b">OTX        pulses · 24h full + 5m</text>
+  <text x="1296" y="190" class="b">Feodo      botnet C2 · every 5m</text>
+  <text x="1296" y="210" class="b">AbuseIPDB  blacklist ≤ every 8h</text>
+  <text x="1296" y="226" class="b">           check per IP · cache 24h</text>
+  <text x="1296" y="242" class="b">           report ≤ 1/IP/24h</text>
+  <text x="1296" y="262" class="b">Shodan     host · cache 30d</text>
+  <text x="1296" y="290" class="d">HTTP 429 → pause until Retry-After</text>
+  <text x="1296" y="306" class="d">feeds refreshed independently</text>
+
+  <!-- arrows into the cluster -->
+  <path d="M1193,315 V344 H260 V470 H281" fill="none" stroke="#c084fc" stroke-width="1.5" marker-end="url(#a-vio)"/>
+  <text x="270" y="340" class="lbl" fill="#c084fc">consume attack-events</text>
+  <path d="M1430,330 V354 H660 V436" fill="none" stroke="#f87171" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#a-red)"/>
+  <text x="1440" y="348" class="lbl" fill="#f87171">feeds + per-IP lookups</text>
+
+  <!-- HOMELAB -->
+  <rect x="20" y="360" width="1560" height="430" rx="10" class="box" stroke="#4ade80"/>
+  <text x="1564" y="386" text-anchor="end" class="h" fill="#4ade80">HOMELAB · k3s · namespace threatmap</text>
+
+  <!-- platform -->
+  <rect x="40" y="400" width="210" height="160" rx="6" class="card" stroke="#fbbf24"/>
+  <text x="52" y="422" class="ch" fill="#fbbf24">VAULT (KV v2)</text>
+  <text x="52" y="444" class="b">secret/threatmap/*</text>
+  <text x="52" y="462" class="b">otx · abuseipdb · shodan</text>
+  <text x="52" y="480" class="b">maxmind · mongodb</text>
+  <text x="52" y="498" class="b">secret/kafka/threatmap</text>
+  <text x="52" y="524" class="d">↓ ExternalSecrets</text>
+  <text x="52" y="542" class="d">threatmap-secrets</text>
+  <path d="M250,530 H266" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#a-amb)"/>
+
+  <rect x="40" y="575" width="210" height="165" rx="6" class="card" stroke="#60a5fa"/>
+  <text x="52" y="597" class="ch" fill="#60a5fa">DELIVERY</text>
+  <text x="52" y="619" class="b">GitHub Actions</text>
+  <text x="52" y="637" class="d">ruff · pytest · vite build</text>
+  <text x="52" y="655" class="d">→ GHCR :sha-&lt;commit&gt;</text>
+  <text x="52" y="681" class="b">Flux CD (GitOps)</text>
+  <text x="52" y="699" class="b">Gateway API HTTPRoute</text>
+  <text x="52" y="717" class="d">/, /api, /ws, /healthz</text>
+
+  <!-- backend -->
+  <rect x="270" y="400" width="650" height="340" rx="8" class="box" stroke="#a78bfa"/>
+  <text x="285" y="424" class="h" fill="#a78bfa">PYTHON BACKEND</text>
+  <text x="905" y="424" text-anchor="end" class="d">FastAPI · 1 replica · Recreate</text>
+
+  <rect x="285" y="440" width="150" height="120" rx="6" class="card" stroke="#3b2a5c"/>
+  <text x="295" y="460" class="ch" fill="#a78bfa">KAFKA CONSUMER</text>
+  <text x="295" y="480" class="b">kafka-python-ng</text>
+  <text x="295" y="496" class="b">manual assignment</text>
+  <text x="295" y="512" class="b">offsets → meta /10s</text>
+  <text x="295" y="528" class="b">resume on restart</text>
+  <text x="295" y="546" class="d">poison msg → skip</text>
+
+  <rect x="450" y="440" width="120" height="120" rx="6" class="card" stroke="#3b2a5c"/>
+  <text x="460" y="460" class="ch" fill="#a78bfa">QUEUE</text>
+  <text x="460" y="480" class="b">bounded (500)</text>
+  <text x="460" y="496" class="b">full → consumer</text>
+  <text x="460" y="512" class="b">waits, Kafka</text>
+  <text x="460" y="528" class="b">buffers</text>
+  <text x="460" y="546" class="d">nothing dropped</text>
+
+  <rect x="585" y="440" width="150" height="120" rx="6" class="card" stroke="#3b2a5c"/>
+  <text x="595" y="460" class="ch" fill="#a78bfa">ENRICH WORKERS ×8</text>
+  <text x="595" y="480" class="b">parse + signatures</text>
+  <text x="595" y="496" class="b">GeoLite2 lookup</text>
+  <text x="595" y="512" class="b">threat feed match</text>
+  <text x="595" y="528" class="b">AbuseIPDB / Shodan</text>
+  <text x="595" y="546" class="d">cached per attacker</text>
+
+  <rect x="750" y="440" width="155" height="120" rx="6" class="card" stroke="#3b2a5c"/>
+  <text x="760" y="460" class="ch" fill="#a78bfa">WRITES</text>
+  <text x="760" y="480" class="b">insert event</text>
+  <text x="760" y="496" class="b">find_one_and_update</text>
+  <text x="760" y="512" class="b">  → attackers</text>
+  <text x="760" y="528" class="b">rollup buffer</text>
+  <text x="760" y="546" class="d">bulk flush /10s</text>
+
+  <path d="M435,500 H446" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#a-vio)"/>
+  <path d="M570,500 H581" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#a-vio)"/>
+  <path d="M735,500 H746" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#a-vio)"/>
+  <path d="M660,560 V572 H380 V581" fill="none" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#a-cyn)"/>
+  <text x="668" y="578" class="lbl" fill="#22d3ee">broadcast live events</text>
+
+  <rect x="285" y="585" width="190" height="140" rx="6" class="card" stroke="#155e75"/>
+  <text x="295" y="605" class="ch" fill="#22d3ee">WEBSOCKET HUB</text>
+  <text x="295" y="625" class="b">/ws/events</text>
+  <text x="295" y="643" class="b">bounded queue per client</text>
+  <text x="295" y="659" class="b">slow browser can't stall</text>
+  <text x="295" y="675" class="b">the pipeline</text>
+  <text x="295" y="697" class="d">replays (&gt;120s old) are</text>
+  <text x="295" y="711" class="d">stored, not broadcast</text>
+
+  <rect x="490" y="585" width="415" height="140" rx="6" class="card" stroke="#155e75"/>
+  <text x="500" y="605" class="ch" fill="#22d3ee">REST API</text>
+  <text x="895" y="605" text-anchor="end" class="d">single-flight TTL cache</text>
+  <text x="500" y="627" class="b">GET /api/events/recent    GET /api/summary?days</text>
+  <text x="500" y="645" class="b">GET /api/timeseries?days  GET /api/ip/{ip}</text>
+  <text x="500" y="663" class="b">GET /api/health           GET /api/blocklist</text>
+  <text x="500" y="681" class="b">GET /healthz</text>
+  <text x="500" y="707" class="d">reads rollups (dashboards) + events/attackers (profiles)</text>
+
+  <!-- mongodb -->
+  <rect x="940" y="400" width="260" height="340" rx="8" class="box" stroke="#22c55e"/>
+  <text x="956" y="424" class="h" fill="#22c55e">MONGODB</text>
+  <text x="1184" y="424" text-anchor="end" class="d">mongodb-0</text>
+  <rect x="955" y="440" width="230" height="58" rx="5" class="card" stroke="#14532d"/>
+  <text x="965" y="459" class="ch" fill="#4ade80">events</text>
+  <text x="965" y="476" class="b">lean record per event</text>
+  <text x="965" y="491" class="d">TTL 90d on _ts</text>
+  <rect x="955" y="508" width="230" height="74" rx="5" class="card" stroke="#14532d"/>
+  <text x="965" y="527" class="ch" fill="#4ade80">attackers</text>
+  <text x="965" y="544" class="b">1 doc per IP: counters, first/</text>
+  <text x="965" y="559" class="b">last seen, techniques, intel</text>
+  <text x="965" y="574" class="d">TTL 90d on last_seen</text>
+  <rect x="955" y="592" width="230" height="58" rx="5" class="card" stroke="#14532d"/>
+  <text x="965" y="611" class="ch" fill="#4ade80">rollups</text>
+  <text x="965" y="628" class="b">(dim, day, key) → n</text>
+  <text x="965" y="643" class="d">daily counters · TTL 91d</text>
+  <rect x="955" y="660" width="230" height="64" rx="5" class="card" stroke="#14532d"/>
+  <text x="965" y="679" class="ch" fill="#4ade80">meta</text>
+  <text x="965" y="696" class="b">schema version, Kafka offsets</text>
+  <text x="965" y="712" class="b">AbuseIPDB blacklist</text>
+
+  <path d="M905,500 H936" stroke="#4ade80" stroke-width="1.5" marker-end="url(#a-grn)"/>
+  <text x="921" y="492" text-anchor="middle" class="lbl" fill="#4ade80">write</text>
+  <path d="M940,660 H909" stroke="#4ade80" stroke-width="1.5" marker-end="url(#a-grn)"/>
+  <text x="922" y="652" text-anchor="middle" class="lbl" fill="#4ade80">read</text>
+
+  <!-- frontend -->
+  <rect x="1220" y="400" width="340" height="340" rx="8" class="box" stroke="#22d3ee"/>
+  <text x="1236" y="424" class="h" fill="#22d3ee">REACT FRONTEND</text>
+  <text x="1544" y="424" text-anchor="end" class="d">Vite · react-globe.gl</text>
+  <text x="1236" y="456" class="ch" fill="#e2e8f0">3D globe</text>
+  <text x="1236" y="472" class="d">live arcs attacker → sensor</text>
+  <text x="1236" y="500" class="ch" fill="#e2e8f0">Live feed</text>
+  <text x="1236" y="516" class="d">per IP · NEW · MULTI · HOT · THREAT badges</text>
+  <text x="1236" y="544" class="ch" fill="#e2e8f0">Today</text>
+  <text x="1236" y="560" class="d">24h / 7d activity, top countries and IPs</text>
+  <text x="1236" y="588" class="ch" fill="#e2e8f0">Attacker profile</text>
+  <text x="1236" y="604" class="d">techniques, reputation, Shodan, last 25</text>
+  <text x="1236" y="632" class="ch" fill="#e2e8f0">Analytics  #analytics</text>
+  <text x="1236" y="648" class="d">1/7/30/90 days · heatmap · credentials,</text>
+  <text x="1236" y="662" class="d">commands, HTTP paths · sensors + pipeline</text>
+  <text x="1236" y="690" class="ch" fill="#e2e8f0">Threat toasts</text>
+  <text x="1236" y="706" class="d">known threats / high abuse score</text>
+
+  <!-- backend → frontend -->
+  <path d="M380,725 V755 H1290 V744" fill="none" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#a-cyn)"/>
+  <text x="1270" y="750" text-anchor="end" class="lbl" fill="#22d3ee">WebSocket (live events)</text>
+  <path d="M700,725 V772 H1480 V744" fill="none" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#a-cyn)"/>
+  <text x="1460" y="767" text-anchor="end" class="lbl" fill="#22d3ee">HTTPS JSON (polling)</text>
+
+  <!-- HOW IT WORKS -->
+  <rect x="20" y="810" width="1560" height="170" rx="10" class="box" stroke="#334155"/>
+  <text x="800" y="836" text-anchor="middle" class="h" fill="#e2e8f0">HOW IT WORKS</text>
+  <g font-size="11">
+    <g transform="translate(40,860)">
+      <circle cx="12" cy="12" r="12" fill="#1e293b" stroke="#e879f9"/><text x="12" y="16" text-anchor="middle" fill="#f1f5f9" font-size="12">1</text>
+      <text x="0" y="46" class="b">Honeypots accept a</text><text x="0" y="62" class="b">connection and log it</text>
+    </g>
+    <g transform="translate(232,860)">
+      <circle cx="12" cy="12" r="12" fill="#1e293b" stroke="#c084fc"/><text x="12" y="16" text-anchor="middle" fill="#f1f5f9" font-size="12">2</text>
+      <text x="0" y="46" class="b">Fluent-Bit ships the</text><text x="0" y="62" class="b">log over WireGuard</text>
+    </g>
+    <g transform="translate(424,860)">
+      <circle cx="12" cy="12" r="12" fill="#1e293b" stroke="#c084fc"/><text x="12" y="16" text-anchor="middle" fill="#f1f5f9" font-size="12">3</text>
+      <text x="0" y="46" class="b">Fluentd writes it to</text><text x="0" y="62" class="b">Kafka attack-events</text>
+    </g>
+    <g transform="translate(616,860)">
+      <circle cx="12" cy="12" r="12" fill="#1e293b" stroke="#a78bfa"/><text x="12" y="16" text-anchor="middle" fill="#f1f5f9" font-size="12">4</text>
+      <text x="0" y="46" class="b">Backend consumes;</text><text x="0" y="62" class="b">offsets saved in Mongo</text>
+    </g>
+    <g transform="translate(808,860)">
+      <circle cx="12" cy="12" r="12" fill="#1e293b" stroke="#f87171"/><text x="12" y="16" text-anchor="middle" fill="#f1f5f9" font-size="12">5</text>
+      <text x="0" y="46" class="b">Parse, classify, add</text><text x="0" y="62" class="b">GeoIP + threat intel</text>
+    </g>
+    <g transform="translate(1000,860)">
+      <circle cx="12" cy="12" r="12" fill="#1e293b" stroke="#4ade80"/><text x="12" y="16" text-anchor="middle" fill="#f1f5f9" font-size="12">6</text>
+      <text x="0" y="46" class="b">Store event, update</text><text x="0" y="62" class="b">attacker + rollups</text>
+    </g>
+    <g transform="translate(1192,860)">
+      <circle cx="12" cy="12" r="12" fill="#1e293b" stroke="#22d3ee"/><text x="12" y="16" text-anchor="middle" fill="#f1f5f9" font-size="12">7</text>
+      <text x="0" y="46" class="b">Fresh events pushed</text><text x="0" y="62" class="b">over WebSocket</text>
+    </g>
+    <g transform="translate(1384,860)">
+      <circle cx="12" cy="12" r="12" fill="#1e293b" stroke="#22d3ee"/><text x="12" y="16" text-anchor="middle" fill="#f1f5f9" font-size="12">8</text>
+      <text x="0" y="46" class="b">Globe, profiles and</text><text x="0" y="62" class="b">analytics in browser</text>
+    </g>
+  </g>
+  <text x="800" y="962" text-anchor="middle" class="d">events, attackers and rollups expire on the same 90-day horizon, so every dashboard number covers the same window</text>
+</svg>
