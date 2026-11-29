@@ -2,21 +2,23 @@
 
 ![ThreatMap Architecture](threatmap-architecture.png)
 
-Two Oracle Cloud VMs running Cowrie SSH + Telnet honeypots and OpenCanary (HTTP/FTP/MySQL), shipping attack events into the homelab via WireGuard → Fluentd → Kafka.
+Oracle Cloud VMs running Cowrie SSH + Telnet honeypots and OpenCanary (HTTP/FTP/MySQL), shipping attack events into the homelab via WireGuard → Fluentd → Kafka.
 
 **VMs:**
 - `honeypot-eu-01` — VM.Standard.E2.1.Micro, x86_64, Ubuntu 22.04, `eu-milan-1`
 - `honeypot-eu-02` — VM.Standard.E2.1.Micro, x86_64, Ubuntu 22.04, `eu-milan-1`
+- `honeypot-apac-01` — VM.Standard.A1.Flex, ARM64, Ubuntu 22.04, `ap-singapore-1`
+- `honeypot-apac-02` — VM.Standard.A1.Flex, ARM64, Ubuntu 22.04, `ap-singapore-1`
 
 **Homelab entry point:**
-- WireGuard server: `vpnweb01` at `10.0.0.25`, public IP `<YOUR_PUBLIC_IP>`, UDP `51820`
+- WireGuard server: `vpn01` at `10.0.0.25`, public IP `<YOUR_PUBLIC_IP>`, UDP `51820`
 - Fluentd LoadBalancer: `10.0.0.66` (reachable once VPN is up)
 
 ---
 
 ## Part 1 — WireGuard: Connect Oracle VMs to Homelab
 
-### 1.1 On `vpnweb01` (SSH in at 10.0.0.25)
+### 1.1 On `vpn01` (SSH in at 10.0.0.25)
 
 PiVPN generates a ready-to-use config for each client:
 
@@ -36,7 +38,7 @@ ls /etc/wireguard/
 Transfer each config to the corresponding Oracle VM:
 
 ```bash
-# from vpnweb01, copy to Oracle VMs (adjust IPs and key path)
+# from vpn01, copy to Oracle VMs (adjust IPs and key path)
 scp /etc/wireguard/configs/honeypot-eu-01.conf ubuntu@<s3marmilan-public-ip>:~/wg0.conf
 scp /etc/wireguard/configs/honeypot-eu-02.conf ubuntu@<honeypot-eu-02-public-ip>:~/wg0.conf
 ```
@@ -69,6 +71,36 @@ ping 10.0.0.66  # should reach Fluentd
 ```
 
 The VPN IP assigned by PiVPN (e.g. `10.8.0.x`) will be in the wg0.conf.
+
+---
+
+## Part 1b — Isolate the honeypots from the homelab (on `vpn01`)
+
+The honeypot VMs are meant to be attacked. If one is compromised, its WireGuard tunnel must not
+lead into the LAN. On `vpn01`, let each honeypot peer reach **only Fluentd (`10.0.0.66:24224`)**:
+
+```bash
+# Run on vpn01. One line per honeypot public IP.
+for PUB in <honeypot-public-ip-1> <honeypot-public-ip-2>; do
+  VPN=$(sudo wg show wg0 dump | awk -v p="$PUB" 'NR>1 && index($3, p":")==1 {split($4,a,"/"); print a[1]}')
+  [ -z "$VPN" ] && { echo "no peer for $PUB"; continue; }
+  echo "$PUB -> $VPN"
+  # replies to connections started from the LAN (e.g. SSH to the VM over the tunnel)
+  sudo iptables -I FORWARD 1 -i wg0 -s "$VPN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  sudo iptables -I FORWARD 2 -i wg0 -s "$VPN" -d 10.0.0.66 -p tcp --dport 24224 -j ACCEPT
+  sudo iptables -I FORWARD 3 -i wg0 -s "$VPN" -j DROP
+  # and nothing on vpn01 itself
+  sudo iptables -I INPUT 1 -i wg0 -s "$VPN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  sudo iptables -I INPUT 2 -i wg0 -s "$VPN" -j DROP
+done
+sudo netfilter-persistent save   # PiVPN installs iptables-persistent
+```
+
+Check from each VM: `nc -zv -w5 10.0.0.66 24224` succeeds; `ping -c2 -W2 10.0.0.1` and
+`nc -zv -w5 10.0.0.25 22` fail. Then confirm both sensors are green in `/api/health`.
+
+Also restrict the real SSH port (2222) in the OCI Security List to your own IP (`<home-ip>/32`)
+instead of `0.0.0.0/0`.
 
 ---
 
@@ -282,7 +314,7 @@ Edit `/etc/fluent-bit/fluent-bit.conf`:
     Match         cowrie
     Host          10.0.0.66
     Port          24224
-    Shared_Key    K7vAfNh3lqfpzve
+    Shared_Key    <fluentd-shared-key>
     tls           On
     tls.verify    Off
     time_as_integer On
@@ -306,7 +338,7 @@ Edit `/etc/fluent-bit/fluent-bit.conf`:
     Match         opencanary
     Host          10.0.0.66
     Port          24224
-    Shared_Key    K7vAfNh3lqfpzve
+    Shared_Key    <fluentd-shared-key>
     tls           On
     tls.verify    Off
     time_as_integer On
@@ -414,7 +446,7 @@ ls /var/lib/docker/volumes/opencanary-logs/_data/   # opencanary.log should appe
 
 ## Part 6 — Verify End-to-End Pipeline
 
-From `vpnweb01` or any homelab node:
+From `vpn01` or any homelab node:
 
 ```bash
 # Check WireGuard peers are connected
@@ -472,3 +504,119 @@ All steps above apply identically to both VMs. The only differences:
 3. **Python backend** — FastAPI + GeoLite2 + AlienVault OTX poller + WebSocket
 4. **React frontend** — deck.gl globe + real-time WebSocket feed
 5. **K8s deployment** — namespace, MongoDB, Deployments, HTTPRoute via FluxCD
+
+---
+
+## APAC Nodes (Singapore) — Setup Diffs
+
+Follow the same steps as the EU nodes. Only the values below differ.
+
+**VPN IPs (assigned by PiVPN):**
+- `honeypot-apac-01` → `10.212.249.6`
+- `honeypot-apac-02` → `10.212.249.7`
+
+### Step 1.1 — Add WireGuard peers on `vpn01`
+
+```bash
+sudo pivpn add -n honeypot-apac-01
+sudo pivpn add -n honeypot-apac-02
+```
+
+### Step 4.3 — Cowrie config
+
+On **honeypot-apac-01**:
+```bash
+sudo tee /home/ubuntu/cowrie-config/cowrie.cfg > /dev/null << 'EOF'
+[honeypot]
+hostname = webserver-apac-01
+
+[ssh]
+listen_endpoints = tcp:2223:interface=0.0.0.0
+
+[telnet]
+enabled = true
+listen_endpoints = tcp:2323:interface=0.0.0.0
+EOF
+```
+
+On **honeypot-apac-02**:
+```bash
+sudo tee /home/ubuntu/cowrie-config/cowrie.cfg > /dev/null << 'EOF'
+[honeypot]
+hostname = webserver-apac-02
+
+[ssh]
+listen_endpoints = tcp:2223:interface=0.0.0.0
+
+[telnet]
+enabled = true
+listen_endpoints = tcp:2323:interface=0.0.0.0
+EOF
+```
+
+### Step 5.2 — Fluent-Bit config
+
+Same as EU except `honeypot_region`:
+
+```ini
+[FILTER]
+    Name   record_modifier
+    Match  cowrie
+    Record honeypot_host ${HOSTNAME}
+    Record honeypot_region ap-singapore-1
+
+[FILTER]
+    Name   record_modifier
+    Match  opencanary
+    Record honeypot_host ${HOSTNAME}
+    Record honeypot_region ap-singapore-1
+```
+
+All other fields (Host, Port, Shared_Key, tls) are identical to EU.
+
+### Step 5b — OpenCanary config
+
+On **honeypot-apac-01**:
+```bash
+sudo mkdir -p /etc/opencanaryd
+sudo tee /etc/opencanaryd/opencanary.conf > /dev/null << 'EOF'
+{
+    "device.node_id": "opencanary-apac-01",
+    "logger": {
+        "class": "PyLogger",
+        "kwargs": {
+            "formatters": {
+                "plain": { "format": "%(message)s" }
+            },
+            "handlers": {
+                "file": {
+                    "class": "logging.FileHandler",
+                    "filename": "/var/log/opencanary/opencanary.log"
+                }
+            }
+        }
+    },
+    "ftp.enabled": true,
+    "ftp.port": 21,
+    "http.enabled": true,
+    "http.port": 80,
+    "http.skin": "nasLogin",
+    "mysql.enabled": true,
+    "mysql.port": 3306,
+    "mysql.banner": "5.5.43-0ubuntu0.14.04.1",
+    "redis.enabled": true,
+    "redis.port": 6379
+}
+EOF
+```
+
+On **honeypot-apac-02**: same config but `"device.node_id": "opencanary-apac-02"`.
+
+### ARM64 note
+
+Both APAC VMs are ARM64 (A1.Flex). Docker images are multi-arch and work as-is:
+- `cowrie/cowrie:latest` — multi-arch, ARM64 supported
+- `thinkst/opencanary:latest` — multi-arch, ARM64 supported
+- Fluent-Bit install script — auto-detects architecture
+
+No image changes needed vs EU nodes.

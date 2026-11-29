@@ -100,7 +100,7 @@
   <use href="#i-wireguard" x="944" y="147" width="20" height="20" fill="#e05252"/>
   <text x="858" y="184" class="b">wg0 split tunnel</text>
   <text x="858" y="202" class="b">10.0.0.0/24</text>
-  <text x="858" y="218" class="b">hub: vpnweb01</text>
+  <text x="858" y="218" class="b">hub: vpn01</text>
   <text x="858" y="236" class="b">home IP hidden</text>
   <text x="1000" y="162" class="ch" fill="#c084fc">FLUENTD</text>
   <use href="#i-fluentd" x="1086" y="147" width="20" height="20" fill="#2C9BE0"/>
