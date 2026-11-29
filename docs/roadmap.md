@@ -38,7 +38,6 @@ Each needs: OCI ingress rule, iptables rule, OpenCanary config key, `OPENCANARY_
 ## Security
 
 - **Restrict real SSH on the honeypots** — limit port 2222 in the OCI Security List to a trusted IP, or use SSH over the tunnel only (the VMs are already isolated from the LAN by the `HONEYPOT` chain on `vpn01`).
-- **Keycloak OIDC** — oauth2-proxy + the in-cluster Keycloak in front of the frontend, `/api`, `/ws` and `/docs` via the Gateway API HTTPRoute; keep `/healthz` open for probes. Decide how machines fetch `/api/blocklist` (internal-only route or a service account).
 - **NetworkPolicies** — default-deny in the `threatmap` namespace (Cilium), then allow frontend → backend, backend → MongoDB/Kafka, backend → internet:443 for threat feeds.
 - **Fluent-Bit TLS verification** — Fluent-Bit runs with `tls.verify Off`; ship Fluentd's CA to the VMs and turn verification on.
 

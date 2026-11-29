@@ -182,8 +182,10 @@ Vault-first: it only prompts for missing keys and auto-generates the MongoDB and
 
 ### Access
 
-The API and dashboard have **no authentication**. Put them behind an OIDC proxy (e.g. oauth2-proxy +
-Keycloak) before exposing them, including `/docs` and `/openapi.json` if they are routed to the backend.
+The app has no built-in login: authentication is done in front of it. In this deployment the frontend,
+API and WebSocket sit behind **Keycloak** (OIDC) at the gateway, configured in the cluster repo. If you run
+it elsewhere, put an OIDC proxy in front before exposing it, including `/docs` and `/openapi.json` if they
+are routed to the backend.
 
 ### Security measures in the app
 
