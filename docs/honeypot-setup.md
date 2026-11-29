@@ -77,35 +77,33 @@ The VPN IP assigned by PiVPN (e.g. `10.8.0.x`) will be in the wg0.conf.
 ## Part 1b — Isolate the honeypots from the homelab (on `vpn01`)
 
 The honeypot VMs are meant to be attacked. If one is compromised, its WireGuard tunnel must not
-lead into the LAN. On `vpn01`, let each honeypot peer reach **only Fluentd (`10.0.0.66:24224`)**:
+lead into the LAN. On `vpn01`, a dedicated `HONEYPOT` chain lets the honeypot peers reach **only
+Fluentd (`10.0.0.66:24224`)**, and logs everything it drops:
 
 ```bash
-# Run on vpn01. One line per honeypot public IP.
-sudo iptables-save > ~/iptables-before-isolation.rules
-for PUB in <honeypot-public-ip-1> <honeypot-public-ip-2>; do
-  VPN=$(sudo wg show wg0 dump | awk -v p="$PUB" 'NR>1 && index($3, p":")==1 {split($4,a,"/"); print a[1]}')
-  [ -z "$VPN" ] && { echo "no peer for $PUB"; continue; }
-  echo "$PUB -> $VPN"
-  # replies to connections started from the LAN (e.g. SSH to the VM over the tunnel)
-  sudo iptables -I FORWARD 1 -i wg0 -s "$VPN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  sudo iptables -I FORWARD 2 -i wg0 -s "$VPN" -d 10.0.0.66 -p tcp --dport 24224 -j ACCEPT
-  sudo iptables -I FORWARD 3 -i wg0 -s "$VPN" -j DROP
-  # and nothing on vpn01 itself
-  sudo iptables -I INPUT 1 -i wg0 -s "$VPN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  sudo iptables -I INPUT 2 -i wg0 -s "$VPN" -j DROP
-done
-# Not persistent yet: test first (below), then: sudo netfilter-persistent save
-# Rollback before saving: sudo iptables-restore < ~/iptables-before-isolation.rules
+# Run on vpn01. The honeypot peers are 10.212.249.4 and .5, i.e. 10.212.249.4/31.
+sudo iptables -N HONEYPOT
+sudo iptables -A HONEYPOT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+sudo iptables -A HONEYPOT -d 10.0.0.66/32 -p tcp --dport 24224 -j ACCEPT
+sudo iptables -A HONEYPOT -d 10.0.0.66/32 -p udp --dport 24224 -j ACCEPT
+sudo iptables -A HONEYPOT -m limit --limit 6/min -j LOG --log-prefix "honeypot-drop: "
+sudo iptables -A HONEYPOT -j DROP
+sudo iptables -A INPUT   -s 10.212.249.4/31 -j HONEYPOT
+sudo iptables -A FORWARD -s 10.212.249.4/31 -j HONEYPOT
 ```
 
-Check from each VM: `nc -zv -w5 10.0.0.66 24224` succeeds; `nc -zv -w5 <homelab-host> 22` and
-`nc -zv -w5 10.0.0.25 22` time out. First confirm with `ip route get <homelab-host>` that the test
-address goes through `wg0`: the Oracle VCN subnet is also `10.0.0.0/24`, so e.g. `10.0.0.1` is Oracle's
-own gateway (`dev ens3`) and answers pings regardless of these rules. Then confirm both sensors are
-green in `/api/health`, and only then run `sudo netfilter-persistent save`.
+The jumps must come before any broader ACCEPT for `wg0` (check with `sudo iptables -L FORWARD -n --line-numbers`).
+New honeypot peers need a VPN IP inside the range covered by the jump, or an extra jump rule.
 
-Also restrict the real SSH port (2222) in the OCI Security List to your own IP (`<home-ip>/32`)
-instead of `0.0.0.0/0`.
+Check from each VM: `nc -zv -w5 10.0.0.66 24224` succeeds; `nc -zv -w5 <homelab-host> 22` and
+`nc -zv -w5 10.0.0.25 22` time out, and the drop shows up on `vpn01` in `sudo dmesg | grep honeypot-drop`.
+First confirm with `ip route get <homelab-host>` that the test address goes through `wg0`: the Oracle VCN
+subnet is also `10.0.0.0/24`, so e.g. `10.0.0.1` is Oracle's own gateway (`dev ens3`) and answers pings
+regardless of these rules. Then confirm both sensors are green in `/api/health` and persist the rules with
+`sudo netfilter-persistent save`.
+
+Also restrict the real SSH port (2222) in the OCI Security List to your own IP (`<home-ip>/32`), or remove
+it and use SSH over the tunnel only.
 
 ---
 
