@@ -3,8 +3,9 @@ import { C, MONO, countryName, fmt } from '../lib/theme.js'
 export function Flag({ code }) {
   if (!code || code.length !== 2 || code === '??') return null
   return (
-    <img src={`https://flagcdn.com/16x12/${code.toLowerCase()}.png`} alt="" width={16} height={12}
-      style={{ verticalAlign: 'middle', marginRight: 5 }} />
+    <img src={`/flags/${code.toLowerCase()}.svg`} alt="" width={16} height={12}
+      style={{ verticalAlign: 'middle', marginRight: 5 }}
+      onError={(e) => { e.currentTarget.style.display = 'none' }} />
   )
 }
 

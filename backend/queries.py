@@ -17,9 +17,19 @@ TOP_N = 10
 class TTLCache:
     """Tiny single-flight cache: concurrent requests for a cold key share one query."""
 
-    def __init__(self):
+    def __init__(self, max_entries: int = 2000):
         self._data: dict = {}
         self._locks: dict = {}
+        self.max_entries = max_entries  # per-IP keys are client-chosen, so the cache must stay bounded
+
+    def _prune(self):
+        now = time.monotonic()
+        for k in [k for k, (_, exp) in self._data.items() if exp <= now]:
+            del self._data[k]
+        while len(self._data) > self.max_entries:  # dicts keep insertion order: drop the oldest
+            del self._data[next(iter(self._data))]
+        for k in [k for k, lock in self._locks.items() if k not in self._data and not lock.locked()]:
+            del self._locks[k]
 
     async def get(self, key, ttl: float, factory):
         hit = self._data.get(key)
@@ -32,6 +42,8 @@ class TTLCache:
                 return hit[0]
             value = await factory()
             self._data[key] = (value, time.monotonic() + ttl)
+            if len(self._data) > self.max_entries:
+                self._prune()
             return value
 
 

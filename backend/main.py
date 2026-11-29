@@ -90,7 +90,8 @@ def create_app(start_pipeline: bool = True) -> FastAPI:
         await close_db()
 
     app = FastAPI(title="ThreatMap API", version="1", description=API_DESCRIPTION, openapi_tags=TAGS, lifespan=lifespan)
-    app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET"], allow_headers=["*"])
+    if config.CORS_ORIGINS:
+        app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET"], allow_headers=["*"])
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket):
@@ -122,12 +123,12 @@ def create_app(start_pipeline: bool = True) -> FastAPI:
              responses={404: {"description": "IP never seen (or expired)"}, 422: {"description": "Not a valid IP address"}})
     async def ip_profile(ip: str = Path(description="IPv4 or IPv6 address", examples=["203.0.113.7"])):
         """Counters, first/last seen, protocols, techniques and event types for one IP, its reputation
-        (AbuseIPDB score, threat-feed match), cached Shodan host data and its last 25 events. Not cached."""
+        (AbuseIPDB score, threat-feed match), cached Shodan host data and its last 25 events. Cached 30 s."""
         try:
             ip = str(ipaddress.ip_address(ip))
         except ValueError:
             raise HTTPException(422, "invalid IP address") from None
-        profile = await queries.ip_profile(app.state.db, ip)
+        profile = await queries.cache.get(("ip", ip), 30, lambda: queries.ip_profile(app.state.db, ip))
         if profile is None:
             raise HTTPException(404, "IP not seen")
         return profile

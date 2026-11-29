@@ -42,4 +42,9 @@ RETENTION_DAYS = _int("RETENTION_DAYS", 90)
 # not broadcast, so the globe only animates what is happening now.
 LIVE_BROADCAST_MAX_AGE_S = _int("LIVE_BROADCAST_MAX_AGE_S", 120)
 
-CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
+# The dashboard calls the API on its own origin, so no CORS is needed by default.
+# Set a comma-separated list only if another site must call the API from a browser.
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+
+# Cap on concurrent live-stream clients; extra connections are refused.
+WS_MAX_CLIENTS = _int("WS_MAX_CLIENTS", 100)

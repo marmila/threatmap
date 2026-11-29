@@ -37,8 +37,10 @@ Each needs: OCI ingress rule, iptables rule, OpenCanary config key, `OPENCANARY_
 
 ## Security
 
-- **Ingress Basic Auth** — add HTTP Basic Auth at the ingress level (one nginx annotation + a k8s Secret); zero app code changes; blocks unauthenticated access to `/api/*` and the frontend; quick win before any public exposure.
-- **Keycloak OIDC** — proper SSO via the existing Keycloak instance; protect the frontend and proxy API requests through an auth-aware ingress (oauth2-proxy or NGINX OIDC module); right long-term answer if the dashboard is ever shared or made public.
+- **Isolate the honeypot VMs from the homelab** — the VMs are meant to be compromised, yet their WireGuard peers can reach the whole LAN. On the WireGuard hub, allow each honeypot peer only `10.0.0.66:24224` (Fluentd) and drop everything else; restrict real SSH (2222) to a trusted IP or the tunnel. Highest-priority item.
+- **Keycloak OIDC** — oauth2-proxy + the in-cluster Keycloak in front of the frontend, `/api`, `/ws` and `/docs` via the Gateway API HTTPRoute; keep `/healthz` open for probes. Decide how machines fetch `/api/blocklist` (internal-only route or a service account).
+- **NetworkPolicies** — default-deny in the `threatmap` namespace (Cilium), then allow frontend → backend, backend → MongoDB/Kafka, backend → internet:443 for threat feeds.
+- **Fluent-Bit TLS verification** — Fluent-Bit runs with `tls.verify Off`; ship Fluentd's CA to the VMs and turn verification on.
 
 ---
 

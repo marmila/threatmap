@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "predev": "node scripts/copy-textures.mjs",
+    "predev": "node scripts/copy-assets.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/copy-textures.mjs",
+    "prebuild": "node scripts/copy-assets.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },
@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
+    "flag-icons": "^7.2.3",
     "vite": "^6.0.5"
   }
 }

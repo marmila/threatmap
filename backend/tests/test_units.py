@@ -157,6 +157,9 @@ class _FakeWS:
     async def accept(self):
         pass
 
+    async def close(self, code=1000):
+        self.close_code = code
+
     async def send_text(self, msg):
         self.sent.append(msg)
 
@@ -182,3 +185,30 @@ async def test_broadcast_while_clients_come_and_go():
     await asyncio.gather(*serving)
     assert len(hub) == 0
     assert len(clients[-1].sent) == 50
+
+
+async def test_hub_refuses_clients_over_the_cap():
+    hub = Hub(max_clients=2)
+    clients = [_FakeWS() for _ in range(3)]
+    serving = [asyncio.create_task(hub.serve(ws)) for ws in clients]
+    await asyncio.sleep(0)
+    assert len(hub) == 2
+    assert getattr(clients[2], "close_code", None) == 1013
+    for ws in clients:
+        ws.closed.set()
+    await asyncio.gather(*serving)
+    assert len(hub) == 0
+
+
+async def test_ttl_cache_stays_bounded():
+    from queries import TTLCache
+
+    c = TTLCache(max_entries=10)
+
+    async def val():
+        return 1
+
+    for i in range(100):
+        await c.get(("ip", i), 60, val)
+    assert len(c._data) <= 10
+    assert len(c._locks) <= 10

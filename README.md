@@ -159,9 +159,11 @@ docs/                        Honeypot setup, backup/restore, roadmap
 | `ENRICHMENT_WORKERS` | `8` | Concurrent enrichment workers |
 | `ENRICHMENT_QUEUE_MAXSIZE` | `500` | Queue between Kafka and workers; when full, the consumer waits |
 | `LIVE_BROADCAST_MAX_AGE_S` | `120` | Older events (replays) are stored but not sent to the globe |
-| `CORS_ORIGINS` | `*` | Comma-separated allowed origins (API is read-only, GET only) |
+| `CORS_ORIGINS` | – (CORS off) | Comma-separated origins allowed to call the API from another site. The dashboard uses the same origin and doesn't need it |
+| `WS_MAX_CLIENTS` | `100` | Maximum concurrent live-stream clients; further connections are refused |
 
-Frontend: `VITE_WS_URL` overrides the WebSocket URL (default: same host, `/ws/events`).
+Frontend: `VITE_WS_URL` overrides the WebSocket URL (default: same host, `/ws/events`). The frontend
+container runs nginx as a non-root user and **listens on port 8080**.
 
 ### Vault secrets
 
@@ -180,8 +182,21 @@ Vault-first: it only prompts for missing keys and auto-generates the MongoDB and
 
 ### Access
 
-The API and dashboard have **no authentication**. Put them behind ingress Basic Auth or an OIDC proxy
-before exposing them (see [roadmap](docs/roadmap.md#security)).
+The API and dashboard have **no authentication**. Put them behind an OIDC proxy (e.g. oauth2-proxy +
+Keycloak) before exposing them, including `/docs` and `/openapi.json` if they are routed to the backend.
+
+### Security measures in the app
+
+- **Frontend:** nginx runs non-root (`nginx-unprivileged`, port 8080) and sends a strict Content-Security-Policy
+  (`'self'` only, no third-party scripts or images), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy:
+  no-referrer` and a restrictive `Permissions-Policy`. Globe textures and country flags are bundled with the app,
+  so viewers make no requests to CDNs.
+- **Backend:** runs as uid 10001; read-only `GET` API with validated parameters; CORS off by default; capped
+  WebSocket clients and per-client queues; bounded response cache, so client-chosen IPs can't grow memory.
+- **Attacker-controlled data** (usernames, passwords, commands, HTTP paths) is stored as values, never as
+  MongoDB field names, and rendered as text by React (no raw HTML).
+- **CI:** GitHub Actions pinned to commit SHAs, read-only token by default, Dependabot for actions,
+  pip, npm and base images.
 
 ---
 
