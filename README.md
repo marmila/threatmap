@@ -187,6 +187,8 @@ before exposing them (see [roadmap](docs/roadmap.md#security)).
 
 ## API
 
+Interactive docs are served by the backend at `/docs` (Swagger UI) and `/redoc`; the schema is at `/openapi.json`.
+
 All windows (`days`) are whole UTC days: `1` = today, `7` = today and the previous 6 days. Allowed values: `1, 7, 30, 90`.
 
 | Endpoint | Description |
