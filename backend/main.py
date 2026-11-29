@@ -18,6 +18,9 @@ from pipeline import Pipeline
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
+# httpx logs every request at INFO (OTX paging alone is dozens of lines); keep only warnings.
+for _noisy in ("httpx", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 
 def _window(days: int) -> int:

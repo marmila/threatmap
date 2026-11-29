@@ -95,7 +95,7 @@ async def _cached_lookup(db, ip: str, field: str, ttl, prev: dict | None, now: d
         fut.set_result(data)
         return data
     except Exception as e:
-        logger.warning("%s lookup for %s failed: %s", field, ip, e)
+        logger.warning("%s lookup for %s failed: %r", field, ip, e)
         data = (prev or {}).get(field) or {}
         fut.set_result(data)
         return data

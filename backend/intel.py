@@ -168,7 +168,7 @@ async def run_feed_poller(db):
         try:
             await _refresh_blacklist(db)
         except Exception as e:
-            logger.warning("Blacklist refresh failed: %s", e)
+            logger.warning("Blacklist refresh failed: %r", e)
 
         try:
             if time.monotonic() - last_full_otx > OTX_FULL_RELOAD_S or last_otx_fetch is None:
@@ -185,14 +185,14 @@ async def run_feed_poller(db):
                     feeds.merge_otx(ips)
                     last_otx_fetch = started
         except Exception as e:
-            logger.warning("OTX refresh failed: %s", e)
+            logger.warning("OTX refresh failed: %r", e)
 
         try:
             ips = await _fetch_feodo()
             if ips is not None:
                 feeds.replace_feodo(ips)
         except Exception as e:
-            logger.warning("Feodo refresh failed: %s", e)
+            logger.warning("Feodo refresh failed: %r", e)
 
         await asyncio.sleep(FEED_REFRESH_S)
 

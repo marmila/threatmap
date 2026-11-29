@@ -229,7 +229,7 @@ async def _housekeeping(db):
         try:
             await offsets.save(db)
         except Exception as e:
-            logger.warning("Saving Kafka offsets failed: %s", e)
+            logger.warning("Saving Kafka offsets failed: %r", e)
         velocity.prune(time.time())
 
 
@@ -303,7 +303,7 @@ def _consume(db, loop: asyncio.AbstractEventLoop, queue: asyncio.Queue, stop: th
                     last_lag = time.monotonic()
         except Exception as e:
             stats.kafka_connected = False
-            logger.error("Kafka consumer failed: %s, retrying in 10s", e)
+            logger.error("Kafka consumer failed: %r, retrying in 10s", e)
             stop.wait(10)
         finally:
             stats.kafka_connected = False
