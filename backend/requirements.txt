@@ -1,6 +1,6 @@
 fastapi==0.115.6
 uvicorn[standard]==0.32.1
 kafka-python-ng==2.2.3
-geoip2==4.8.1
+geoip2==5.4.0
 pymongo==4.16.0
 httpx==0.28.1
