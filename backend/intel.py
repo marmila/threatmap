@@ -109,7 +109,8 @@ async def _fetch_otx(since: datetime | None) -> dict[str, str] | None:
     url: str | None = f"{OTX_BASE}/pulses/subscribed"
     pages = 0
     while url and pages < 40:
-        r = await http().get(url, headers={"X-OTX-API-KEY": config.OTX_API_KEY}, params=params)
+        # OTX's subscribed-pulses endpoint is sometimes slow on its side; 15 s (client default) timed out
+        r = await http().get(url, headers={"X-OTX-API-KEY": config.OTX_API_KEY}, params=params, timeout=60)
         if r.status_code != 200:
             logger.warning("OTX HTTP %s", r.status_code)
             return None if pages == 0 else ips
