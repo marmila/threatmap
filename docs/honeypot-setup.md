@@ -81,6 +81,7 @@ lead into the LAN. On `vpn01`, let each honeypot peer reach **only Fluentd (`10.
 
 ```bash
 # Run on vpn01. One line per honeypot public IP.
+sudo iptables-save > ~/iptables-before-isolation.rules
 for PUB in <honeypot-public-ip-1> <honeypot-public-ip-2>; do
   VPN=$(sudo wg show wg0 dump | awk -v p="$PUB" 'NR>1 && index($3, p":")==1 {split($4,a,"/"); print a[1]}')
   [ -z "$VPN" ] && { echo "no peer for $PUB"; continue; }
@@ -93,11 +94,15 @@ for PUB in <honeypot-public-ip-1> <honeypot-public-ip-2>; do
   sudo iptables -I INPUT 1 -i wg0 -s "$VPN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   sudo iptables -I INPUT 2 -i wg0 -s "$VPN" -j DROP
 done
-sudo netfilter-persistent save   # PiVPN installs iptables-persistent
+# Not persistent yet: test first (below), then: sudo netfilter-persistent save
+# Rollback before saving: sudo iptables-restore < ~/iptables-before-isolation.rules
 ```
 
-Check from each VM: `nc -zv -w5 10.0.0.66 24224` succeeds; `ping -c2 -W2 10.0.0.1` and
-`nc -zv -w5 10.0.0.25 22` fail. Then confirm both sensors are green in `/api/health`.
+Check from each VM: `nc -zv -w5 10.0.0.66 24224` succeeds; `nc -zv -w5 <homelab-host> 22` and
+`nc -zv -w5 10.0.0.25 22` time out. First confirm with `ip route get <homelab-host>` that the test
+address goes through `wg0`: the Oracle VCN subnet is also `10.0.0.0/24`, so e.g. `10.0.0.1` is Oracle's
+own gateway (`dev ens3`) and answers pings regardless of these rules. Then confirm both sensors are
+green in `/api/health`, and only then run `sudo netfilter-persistent save`.
 
 Also restrict the real SSH port (2222) in the OCI Security List to your own IP (`<home-ip>/32`)
 instead of `0.0.0.0/0`.
