@@ -67,16 +67,27 @@ def create_app(start_pipeline: bool = True) -> FastAPI:
         async def boot():
             # Index builds and the one-time migration can take minutes on a large
             # collection; run them in the background so the API answers health checks.
-            await ensure_indexes(db)
+            # Retry until MongoDB answers: after a node reboot DNS may not resolve yet, and a
+            # failure here used to end boot() silently, so the Kafka consumer never started.
+            while True:
+                try:
+                    await ensure_indexes(db)
+                    break
+                except Exception as e:
+                    logger.warning("MongoDB not ready (%r), retrying in 10s", e)
+                    await asyncio.sleep(10)
             try:
                 await migrations.run(db)
             except Exception:
                 pass  # logged in migrations; new events are still written in the new format
             await pipeline.start()
 
+        app.state.boot_task = None
+        app.state.pipeline = pipeline
         if start_pipeline:
+            app.state.boot_task = asyncio.create_task(boot())
             tasks += [
-                asyncio.create_task(boot()),
+                app.state.boot_task,
                 asyncio.create_task(intel.run_feed_poller(db)),
                 asyncio.create_task(rollups.run_flusher(db)),
             ]
@@ -154,7 +165,16 @@ def create_app(start_pipeline: bool = True) -> FastAPI:
 
     @app.get("/healthz", tags=["ops"], summary="Liveness probe")
     async def healthz():
-        """Always `{"status": "ok"}` while the process serves requests. Does not check MongoDB or Kafka."""
+        """`{"status": "ok"}` while the process serves requests and the event pipeline is alive.
+        503 if startup failed or the Kafka consumer thread exited, so Kubernetes restarts the pod.
+        Does not fail while MongoDB or Kafka are merely unreachable: those are retried in place."""
+        boot = getattr(app.state, "boot_task", None)
+        if boot is not None and boot.done() and (boot.cancelled() or boot.exception() is not None):
+            raise HTTPException(503, "startup failed")
+        pipe = getattr(app.state, "pipeline", None)
+        consumer = pipe._consumer if pipe is not None else None
+        if consumer is not None and consumer.done() and not pipe._stop.is_set():
+            raise HTTPException(503, "Kafka consumer stopped")
         return {"status": "ok"}
 
     return app

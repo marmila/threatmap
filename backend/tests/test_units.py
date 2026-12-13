@@ -212,3 +212,37 @@ async def test_ttl_cache_stays_bounded():
         await c.get(("ip", i), 60, val)
     assert len(c._data) <= 10
     assert len(c._locks) <= 10
+
+
+# --- liveness probe ----------------------------------------------------------
+
+async def test_healthz_fails_when_startup_or_consumer_dies():
+    import threading
+    from types import SimpleNamespace
+
+    import httpx
+
+    from main import create_app
+
+    app = create_app(start_pipeline=False)
+
+    async def call():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            return (await c.get("/healthz")).status_code
+
+    assert await call() == 200  # no lifespan state at all
+
+    async def broken():
+        raise RuntimeError("mongo down")
+
+    app.state.boot_task = asyncio.create_task(broken())
+    await asyncio.gather(app.state.boot_task, return_exceptions=True)
+    assert await call() == 503  # boot died
+
+    app.state.boot_task = None
+    done = asyncio.get_running_loop().create_future()
+    done.set_result(None)
+    app.state.pipeline = SimpleNamespace(_consumer=done, _stop=threading.Event())
+    assert await call() == 503  # consumer thread exited unasked
+    app.state.pipeline._stop.set()
+    assert await call() == 200  # normal shutdown is not a failure
